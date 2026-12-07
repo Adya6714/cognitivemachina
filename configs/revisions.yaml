@@ -80,5 +80,5 @@ datasets:
   wiki:
     repo_id: Salesforce/wikitext
     config: wikitext-103-raw-v1
-    split: validation
+    split: test
     revision: b08601e04326c79dfdd32d625aee71d232d685c3

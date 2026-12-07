@@ -45,12 +45,5 @@ ignore = ["E501"]
 [tool.ruff.lint.per-file-ignores]
 # Legacy v1.0 exploratory/analysis scripts kept intact from base commit e3a67f6
 "xscale/pilot*.py" = ["E401", "E402", "E701", "E702", "E731", "F401", "F841", "I001"]
-"xscale/specdec_x3.py" = ["E401", "E402", "E701", "E702", "E731", "I001"]
 "xscale/analyse_*.py" = ["E401", "E402", "E701", "E702", "E731", "F841", "I001"]
 "xscale/figures_E1.py" = ["E401", "E402", "E701", "E702", "E731", "E741", "F841", "I001"]
-"xscale/diag_single_pos.py" = ["E402", "E701", "E702", "F401", "I001"]
-"xscale/test_injection.py" = ["E401", "E402", "E701", "F401", "I001"]
-# Temporary until Step 2 refactors common.py, ridge.py, and run_cell.py
-"xscale/common.py" = ["E702"]
-"xscale/ridge.py" = ["E702"]
-"xscale/run_cell.py" = ["E702", "E731", "I001"]
