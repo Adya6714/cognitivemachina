@@ -1,3 +1,5 @@
+> **Superseded by v1.1 plan (7 Dec 2026)** — historical v1.0 deliverables kept for link compatibility; see [`docs/plan_v1.1.md`](plan_v1.1.md) and [`prereg/v1.1_proposed.md`](../prereg/v1.1_proposed.md).
+
 # Final deliverables: D1, D2, D4, D5, D6 and D8
 
 The full report (D3) is `09_main_report.md`. The executive PDF (D7) is `report/executive_summary.pdf`. All numbers

@@ -1,3 +1,5 @@
+> **Superseded by v1.1 plan (7 Dec 2026)** — historical v1.0 study guide kept for link compatibility; see [`docs/plan_v1.1.md`](plan_v1.1.md) and [`prereg/v1.1_proposed.md`](../prereg/v1.1_proposed.md).
+
 # Study guide: the whole programme, in and out
 
 *Updated 2026-11-25 evening, after all E1 cells, the results-stage review and the R1 convergence check.
