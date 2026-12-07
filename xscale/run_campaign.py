@@ -237,11 +237,10 @@ def run_campaign(
 
         parity_cells = [c["cell_id"] for c in cells]
         rep = run_parity(
-            cell_ids=parity_cells,
+            cells=parity_cells,
             device=dev.type,
             dtype=dt_str,
             out_dir=str(run_dir),
-            allow_data_drift=False,
         )
         return rep
 
