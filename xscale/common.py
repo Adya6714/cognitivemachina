@@ -14,6 +14,7 @@ Conventions
 from __future__ import annotations
 
 import contextlib
+import gc
 import hashlib
 import json
 import os
@@ -121,6 +122,10 @@ def resolve_model_repo_and_rev(
     return repo_id, (pinned_rev if use_pinned else None), family
 
 
+def _is_pinned_sha(rev: str | None) -> bool:
+    return bool(rev and len(rev) == 40 and all(c in "0123456789abcdef" for c in rev.lower()))
+
+
 def load(
     name: str,
     revision: str | None = None,
@@ -131,7 +136,16 @@ def load(
     dev = parse_device(device)
     dt = parse_dtype(dtype)
     repo_id, resolved_rev, _ = resolve_model_repo_and_rev(name, revision=revision, use_pinned=use_pinned)
-    m = AutoModelForCausalLM.from_pretrained(repo_id, revision=resolved_rev, dtype=dt)
+    m = None
+    if _is_pinned_sha(resolved_rev):
+        try:
+            m = AutoModelForCausalLM.from_pretrained(
+                repo_id, revision=resolved_rev, dtype=dt, local_files_only=True
+            )
+        except OSError:
+            m = None
+    if m is None:
+        m = AutoModelForCausalLM.from_pretrained(repo_id, revision=resolved_rev, dtype=dt)
     m = m.to(dev)
     m.eval()
     for p in m.parameters():
@@ -144,6 +158,13 @@ def load(
 
 def tokenizer(name: str = "70m", revision: str | None = None, use_pinned: bool = True):
     repo_id, resolved_rev, _ = resolve_model_repo_and_rev(name, revision=revision, use_pinned=use_pinned)
+    if _is_pinned_sha(resolved_rev):
+        try:
+            return AutoTokenizer.from_pretrained(
+                repo_id, revision=resolved_rev, local_files_only=True
+            )
+        except OSError:
+            pass
     return AutoTokenizer.from_pretrained(repo_id, revision=resolved_rev)
 
 
@@ -315,6 +336,8 @@ def make_sequences(
             break
     if len(out) < n_seqs:
         raise RuntimeError(f"only {len(out)} sequences available")
+    del ds
+    gc.collect()
     return torch.tensor(out, dtype=torch.long, device=parse_device(device))
 
 
@@ -347,6 +370,52 @@ def residuals(m, ids: torch.Tensor):
         for h in hooks:
             h.remove()
     return store, logits
+
+
+def residual_at(m, ids: torch.Tensor, k: int) -> torch.Tensor:
+    """Return R_k [B,T,d] (input to block k) without running layers k..L-1 or lm_head."""
+    backbone, _, _ = get_backbone(m)
+    L = n_layers(m)
+    assert 0 <= k <= L
+    if k == L:
+        R, _ = residuals(m, ids)
+        return R[L]
+    captured: list[torch.Tensor | None] = [None]
+    full = backbone.layers
+    orig_types = getattr(m.config, "layer_types", None)
+    if k == 0:
+        def pre0(mod, args, kwargs):
+            captured[0] = args[0] if args else kwargs["hidden_states"]
+
+        hook = full[0].register_forward_pre_hook(pre0, with_kwargs=True)
+        backbone.layers = torch.nn.ModuleList(list(full)[:1])
+        if isinstance(orig_types, list):
+            m.config.layer_types = orig_types[:1]
+    else:
+        def post_k(mod, args, out):
+            captured[0] = out[0] if isinstance(out, tuple) else out
+
+        hook = full[k - 1].register_forward_hook(post_k)
+        backbone.layers = torch.nn.ModuleList(list(full)[:k])
+        if isinstance(orig_types, list):
+            m.config.layer_types = orig_types[:k]
+    try:
+        with torch.no_grad():
+            backbone(input_ids=ids, use_cache=False)
+    finally:
+        hook.remove()
+        backbone.layers = full
+        if isinstance(orig_types, list):
+            m.config.layer_types = orig_types
+    assert captured[0] is not None
+    return captured[0]
+
+
+def source_hidden(m, ids: torch.Tensor) -> torch.Tensor:
+    """Return final-norm output [B,T,d] without computing lm_head logits."""
+    backbone, _, _ = get_backbone(m)
+    with torch.no_grad():
+        return backbone(input_ids=ids, use_cache=False).last_hidden_state
 
 
 @contextlib.contextmanager

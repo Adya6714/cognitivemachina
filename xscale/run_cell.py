@@ -32,12 +32,14 @@ from xscale.common import (
     n_layers,
     parse_device,
     parse_dtype,
+    residual_at,
     residuals,
     run_upper,
     save_json,
     seq_hash,
     set_seed,
     source_final_state,
+    source_hidden,
     token_metrics,
     tokenizer,
     verify_tokenizers_identical,
@@ -82,15 +84,10 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
     configure_runtime(dev, threads=getattr(a, "threads", None))
 
     t_start = time.time()
-    T = load(a.tgt, revision=a.tgt_rev, device=dev, dtype=dt, use_pinned=use_pinned)
-    LT = n_layers(T)
-    assert 0 <= a.k <= LT, f"k={a.k} out of range [0, {LT}]"
-
     tok_tgt = tokenizer(a.tgt, revision=a.tgt_rev, use_pinned=use_pinned)
     tok_check = None
-
-    if a.src.startswith("S:"):
-        src_name = a.src[2:]
+    src_name = a.src[2:] if a.src.startswith("S:") else None
+    if src_name is not None:
         tok_check = verify_tokenizers_identical(
             src_name,
             a.tgt,
@@ -98,12 +95,62 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
             tgt_revision=a.tgt_rev,
             use_pinned=use_pinned,
         )
+
+    fit = make_sequences(
+        "pile",
+        a.n_fit,
+        a.seq,
+        "fit",
+        seed=a.seed,
+        tok=tok_tgt,
+        dataset_revision=a.dataset_rev,
+        use_pinned=use_pinned,
+        device="cpu",
+    )
+    evs = {
+        "pile": make_sequences(
+            "pile",
+            a.n_eval,
+            a.seq,
+            "eval",
+            seed=100 + a.seed,
+            tok=tok_tgt,
+            dataset_revision=a.dataset_rev,
+            use_pinned=use_pinned,
+            device="cpu",
+        ),
+        "wiki": make_sequences(
+            "wiki",
+            a.n_eval,
+            a.seq,
+            "eval",
+            seed=100 + a.seed,
+            tok=tok_tgt,
+            dataset_revision=a.dataset_rev,
+            use_pinned=use_pinned,
+            device="cpu",
+        ),
+    }
+    fit = fit.to(dev)
+    evs = {name: ev.to(dev) for name, ev in evs.items()}
+
+    T = load(a.tgt, revision=a.tgt_rev, device=dev, dtype=dt, use_pinned=use_pinned)
+    LT = n_layers(T)
+    assert 0 <= a.k <= LT, f"k={a.k} out of range [0, {LT}]"
+
+    if src_name is not None:
         S = load(src_name, revision=a.src_rev, device=dev, dtype=dt, use_pinned=use_pinned)
         LS = n_layers(S)
 
         def source(ids, RT=None):
             R, logits = residuals(S, ids)
             return source_final_state(S, R[LS]), logits
+
+        def source_fit(ids, RTk=None):
+            if a.obj == "kl" and a.train_to == "source":
+                R, logits = residuals(S, ids)
+                return source_final_state(S, R[LS]), logits
+            return source_hidden(S, ids), None
 
         src_flops = LS * block_flops_per_token(S, a.seq)
         src_rev_resolved = getattr(S, "_xscale_revision", None)
@@ -118,47 +165,14 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
                 return RT[m], logits
             return RT[m], None
 
+        def source_fit(ids, RTk=None):
+            return residual_at(T, ids, m), None
+
         src_flops = m * block_flops_per_token(T, a.seq)
         src_rev_resolved = getattr(T, "_xscale_revision", None)
 
     stitch_flops = src_flops + (LT - a.k) * block_flops_per_token(T, a.seq) + head_flops_per_token(T)
     target_flops = LT * block_flops_per_token(T, a.seq) + head_flops_per_token(T)
-
-    fit = make_sequences(
-        "pile",
-        a.n_fit,
-        a.seq,
-        "fit",
-        seed=a.seed,
-        tok=tok_tgt,
-        dataset_revision=a.dataset_rev,
-        use_pinned=use_pinned,
-        device=dev,
-    )
-    evs = {
-        "pile": make_sequences(
-            "pile",
-            a.n_eval,
-            a.seq,
-            "eval",
-            seed=100 + a.seed,
-            tok=tok_tgt,
-            dataset_revision=a.dataset_rev,
-            use_pinned=use_pinned,
-            device=dev,
-        ),
-        "wiki": make_sequences(
-            "wiki",
-            a.n_eval,
-            a.seq,
-            "eval",
-            seed=100 + a.seed,
-            tok=tok_tgt,
-            dataset_revision=a.dataset_rev,
-            use_pinned=use_pinned,
-            device=dev,
-        ),
-    }
 
     # ---- fit statistics (+ cache for KL training)
     acc = None
@@ -166,14 +180,14 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
     B = a.batch_size
     for i in range(0, a.n_fit, B):
         ids = fit[i : i + B]
-        RT, _ = residuals(T, ids)
-        X, lS = source(ids, RT)
+        RTk = residual_at(T, ids, a.k)
+        X, lS = source_fit(ids, RTk)
         if acc is None:
-            acc = RidgeAcc(X.shape[-1], RT[a.k].shape[-1], device=dev)
-        acc.add(X[:, 1:], RT[a.k][:, 1:])
+            acc = RidgeAcc(X.shape[-1], RTk.shape[-1], device=dev)
+        acc.add(X[:, 1:], RTk[:, 1:])
         if a.obj == "kl":
-            cache.append((X.detach().clone(), RT[a.k].detach().clone(), ids, lS.detach().clone() if lS is not None else None))
-        del RT
+            cache.append((X.detach().clone(), RTk.detach().clone(), ids, lS.detach().clone() if lS is not None else None))
+        del RTk
 
     W0, b0 = acc.solve(1e-3, out_dtype=torch.float32)
     mx, my, Cxx, _, vy = acc.centered()
