@@ -29,6 +29,7 @@ include = ["xscale*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 markers = [
     "heavy: slow CPU integration tests (models <= 410m or longer token sweeps)",
     "gpu: tests requiring CUDA GPU or >1B model weights (skipped on CPU)",
