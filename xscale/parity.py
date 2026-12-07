@@ -20,6 +20,13 @@ from xscale.common import (
     seq_hash,
     tokenizer,
 )
+from xscale.manifest import (
+    build_manifest,
+    collect_revisions,
+    enforce_clean_tree_for_gpu,
+    utc_now_iso,
+    write_manifest,
+)
 from xscale.run_cell import run_cell
 
 DEFAULT_CELLS = [
@@ -226,6 +233,8 @@ def run_parity(
     cell_list = cells or list(DEFAULT_CELLS)
     dev = parse_device(device or default_device())
     use_pinned = not no_pinned_revisions
+    git_state = enforce_clean_tree_for_gpu(dev)
+    start_utc = utc_now_iso()
     t0 = time.time()
 
     drift = check_data_drift(
@@ -301,6 +310,35 @@ def run_parity(
         if not comp["passed"]:
             all_passed = False
 
+    elapsed = round(time.time() - t0, 2)
+    end_utc = utc_now_iso()
+    model_revs, dataset_revs = collect_revisions(
+        ["70m", "160m", "410m"], dataset_rev=dataset_rev, use_pinned=use_pinned
+    )
+    manifest = build_manifest(
+        run_id="c0_parity",
+        phase="C0_parity",
+        config_obj={
+            "cells": cell_list,
+            "device": dev.type,
+            "dtype": dtype,
+            "threads": threads,
+            "hash_only": hash_only,
+        },
+        model_revisions=model_revs,
+        dataset_revisions=dataset_revs,
+        seeds=[0],
+        device=dev.type,
+        dtype=dtype,
+        start_time_utc=start_utc,
+        end_time_utc=end_utc,
+        wall_seconds=elapsed,
+        gpu_seconds=elapsed if dev.type == "cuda" else 0.0,
+        git_state=git_state,
+        cells=[{"cell": c["cell"], "passed": c["passed"]} for c in cell_reports],
+    )
+    write_manifest(manifest, os.path.join(out_dir, "manifest.json"))
+
     report = {
         "status": "PASS" if all_passed else "FAIL",
         "passed": all_passed,
@@ -308,7 +346,8 @@ def run_parity(
         "dtype": dtype,
         "data_drift": drift,
         "cells": cell_reports,
-        "seconds": round(time.time() - t0, 2),
+        "manifest": manifest,
+        "seconds": elapsed,
     }
     save_json(report, os.path.join(out_dir, "parity_report.json"))
     return report

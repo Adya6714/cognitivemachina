@@ -44,6 +44,14 @@ from xscale.common import (
     tokenizer,
     verify_tokenizers_identical,
 )
+from xscale.manifest import (
+    build_manifest,
+    collect_revisions,
+    enforce_clean_tree_for_gpu,
+    make_run_id,
+    utc_now_iso,
+    write_manifest,
+)
 from xscale.ridge import RidgeAcc
 
 
@@ -69,6 +77,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no_pinned_revisions", action="store_true")
     p.add_argument("--threads", type=int, default=int(os.environ.get("E1_THREADS", "4")))
     p.add_argument("--deterministic", action="store_true")
+    p.add_argument("--run_id", default=None)
+    p.add_argument("--phase", default="cell")
+    p.add_argument("--manifest_out", default=None)
+    p.add_argument("--storage_gb", type=float, default=100.0)
     p.add_argument("--map_out", default=None)
     p.add_argument("--progress_log", default=None)
     p.add_argument("--out", required=True)
@@ -79,10 +91,15 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
     dev = parse_device(a.device)
     dt = parse_dtype(a.dtype)
     use_pinned = not getattr(a, "no_pinned_revisions", False)
+    git_state = enforce_clean_tree_for_gpu(dev)
 
     set_seed(a.seed, deterministic=getattr(a, "deterministic", False))
     configure_runtime(dev, threads=getattr(a, "threads", None))
 
+    run_id = getattr(a, "run_id", None) or make_run_id("cell")
+    start_time_utc = utc_now_iso()
+    if dev.type == "cuda":
+        torch.cuda.synchronize()
     t_start = time.time()
     tok_tgt = tokenizer(a.tgt, revision=a.tgt_rev, use_pinned=use_pinned)
     tok_check = None
@@ -308,7 +325,41 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
             "eval_hash": seq_hash(ev),
         }
 
-    result["seconds"] = round(time.time() - t_start, 1)
+    if dev.type == "cuda":
+        torch.cuda.synchronize()
+    wall_seconds = time.time() - t_start
+    gpu_seconds = wall_seconds if dev.type == "cuda" else 0.0
+    end_time_utc = utc_now_iso()
+
+    model_revs, dataset_revs = collect_revisions(
+        [a.src, a.tgt],
+        src_rev=a.src_rev,
+        tgt_rev=a.tgt_rev,
+        dataset_rev=a.dataset_rev,
+        use_pinned=use_pinned,
+    )
+    manifest = build_manifest(
+        run_id=run_id,
+        phase=getattr(a, "phase", "cell"),
+        config_obj=args_dict,
+        model_revisions=model_revs,
+        dataset_revisions=dataset_revs,
+        seeds=[int(a.seed)],
+        device=dev.type,
+        dtype=dtype_name(dt),
+        start_time_utc=start_time_utc,
+        end_time_utc=end_time_utc,
+        wall_seconds=wall_seconds,
+        gpu_seconds=gpu_seconds,
+        git_state=git_state,
+        storage_gb=float(getattr(a, "storage_gb", 100.0)),
+        cells=[{"src": a.src, "tgt": a.tgt, "k": a.k, "obj": a.obj, "seed": a.seed, "out": a.out}],
+    )
+    manifest_path = getattr(a, "manifest_out", None) or os.path.join("runs", run_id, "manifest.json")
+    write_manifest(manifest, manifest_path)
+
+    result["seconds"] = round(wall_seconds, 1)
+    result["manifest"] = manifest
     save_json(result, a.out)
 
     map_path = a.map_out or os.path.join("runs/E1", os.path.basename(a.out).replace(".json", ".pt"))
