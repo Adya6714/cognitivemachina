@@ -1,65 +1,82 @@
-# cognitivemachina — cross-scale state injection in Pythia
+# cognitivemachina — Cross-Scale Latent Stitching & Similarity-vs-Function Evaluation
 
-An autonomous research programme on AI inference and representation learning. Every claim in this repo is
-labelled with an evidence category:
-* established
-* preliminary
-* hypothesis
-* reproduction
-* negative/inconclusive
+**Repository state (`prep/v1.1`):** GPU-ready code, pinned revisions, C0 parity harness, C4 diagnostic methods, C5 offline analyzer, proposed C0–C4 configs, and CPU smoke tests are prepared and awaiting PI decisions (`CM1–CM4`) before any GPU spend. Existing v1.0 CPU results (`results/`, `replication/results/`) and frozen v1.0 preregistrations (`docs/05_preregistration_E1.md`, `07_preregistration_X3.md`, `11_preregistration_R1.md`) are untouched.
 
-See `docs/` for the full trail.
+---
 
-## Main study (E1)
-**Question.** When can a small model's internal state be injected into a larger model's frozen upper layers
-and still be useful? The variables are:
-* size ratio
-* injection depth
-* map objective
-* representational vs functional correspondence
+## Setup (`uv`, Python 3.13)
 
-The models are Pythia 70m / 160m / 410m-deduped / 410m-seed1 feeding into 410m (plus 1b).
+```bash
+uv sync --frozen --group dev
+```
 
-**Secondary study (X3).** How wrong is the i.i.d. speculative-decoding formula for a real 70m→410m drafter,
-split into path-shift and dependence errors?
+Available Makefile targets:
+- `make lint` — `ruff check` across `xscale/`, `tests/`, `scripts/`
+- `make test` — CPU unit tests & real `EleutherAI/pythia-70m` end-to-end smoke suite (`-m "not heavy and not gpu"`)
+- `make test-heavy` — slow CPU integration tests (`<= 410m`)
+- `make test-gpu` — CUDA GPU parity & Qwen3 `bfloat16` self-injection tests
 
-## Layout
+---
+
+## Quick Usage
+
+### 1. Dry-run C0–C4 campaigns & cost estimates (`₹99.40/h` compute incl. 18% GST + `₹1.30/h per 100 GB` storage)
+```bash
+uv run python -m xscale.run_campaign --all --dry-run
+```
+
+### 2. Run C0 parity check (CPU or CUDA)
+```bash
+uv run python -m xscale.parity --cells S70m_T410m_k12_mse_s0 --device cpu
+```
+Local CPU parity on `S70m_T410m_k12_mse_s0` verified exact `fit_hash` (`33b5f0a95158`), exact `eval_hash` (`pile`: `3f34b72b713e`, `wiki`: `93c29737f75a`), exact FLOPs, and Pile stitched KL `2.060702` vs. reference `2.060661` (`|ΔKL| = 4.08e-5`, within `1e-3`).
+
+### 3. Run a single cell, offline C5 analysis, and SHA256 verification
+```bash
+uv run python -m xscale.run_cell --src self:2 --tgt 70m --k 4 --obj kl --device cpu --run_id demo
+uv run python -m xscale.analyze_c5 runs/demo
+uv run python scripts/verify_run.py --generate runs/demo
+uv run python scripts/verify_run.py --verify runs/demo
+```
+
+### 4. GPU execution
+See [`docs/RUNBOOK.md`](docs/RUNBOOK.md) for the step-by-step JarvisLabs A100 40GB workflow. Note: `--device cuda` refuses to run on a dirty git working tree.
+
+---
+
+## Repository Layout
+
 | Path | Contents |
 |---|---|
-| `docs/00_decision_log.md` | Append-only decision log, including every deviation |
-| `docs/01_candidate_questions.md` | 42 candidate questions (Stage 1) |
-| `docs/02_literature_matrix.md` | Literature matrix and novelty audit (Stages 2–3) |
-| `docs/03_theory.md` | Propositions and predictions |
-| `docs/04_ranking.md` | Weighted ranking (Stage 4) |
-| `docs/05_preregistration_E1.md` | Frozen E1 prereg plus amendments A1–A8 (A8 post-result, disclosed) |
-| `docs/06_adversarial_review_design.md` | Design review (Agent 8) |
-| `docs/07_preregistration_X3.md` | Frozen X3 prereg |
-| `xscale/common.py` | Model loading, data windows, residual capture, exact upper-layer re-execution, metrics |
-| `xscale/test_injection.py` | Unit test: re-injecting a model's own states reproduces its logits (max diff 0.0) |
-| `xscale/run_cell.py` | One E1 cell: fit map (ridge / KL-trained affine), evaluate on Pile and WikiText |
-| `xscale/queue_E1_v2.sh`, `queue_E1_A8.sh`, `queue_E1_fill.sh` | Resumable run queues (exact cell list) |
-| `xscale/diag_single_pos.py` | A7 single-position diagnostic |
-| `xscale/analyse_E1.py` | Preregistered statistics → `results/E1_summary.json`, `results/E1_tables.md` |
-| `xscale/specdec_x3.py`, `xscale/analyse_X3.py` | X3 speculative sampling and analysis |
-| `replication/` | Independent re-implementation (Agent 10): different code, target, data and seeds |
-| `results/` | Raw per-cell JSON (per-sequence metrics, train logs, eval-set hashes) and summaries |
-| `logs/` | Queue logs and pilot logs (pilots are exploratory; never reused as confirmatory data) |
+| `pyproject.toml`, `uv.lock`, `Makefile` | Locked Python 3.13 environment (`torch 2.15`, `transformers 5.24.1`, `datasets 5.2.0`) |
+| `configs/revisions.yaml` | Pinned 40-char HF commit SHAs for Pythia, Qwen3, Pile-10k, and WikiText-103 |
+| `configs/C0_*.yaml` .. `C4_*.yaml` | `status: proposed` campaign configs for C0–C4 with `--dry-run` cost/cell tables |
+| `prereg/v1.1_proposed.md` | Proposed v1.1 preregistration (`status: proposed, PENDING-PI`) with `CM-G1` & `CM-G2` |
+| `docs/plan_v1.1.md` | Completion plan v1.1 (C0–C7 roadmap & budget) |
+| `docs/RUNBOOK.md` | JarvisLabs A100 40GB session runbook & pull/verify steps |
+| `xscale/common.py`, `ridge.py` | Device/dtype-agnostic Pythia (`GPTNeoX`) & Qwen3 model wrappers, tokenizer checks, float64 Ridge solver |
+| `xscale/run_cell.py`, `c4_methods.py` | Cell runner (`stitch`, `calibrated_source`, `native_lowrank`, `shuffled_control`) + structured `runs/<run_id>/` logging |
+| `xscale/manifest.py`, `parity.py` | Clean-tree GPU guard, `manifest.json` cost/revision logger, C0 data-drift & tolerance harness |
+| `xscale/run_campaign.py` | Campaign config expander, `--dry-run` cost printer, and sequential phase runner |
+| `xscale/analyze_c5.py` | Zero-GPU offline C5 analyzer (CKA variants, R², functional curves, seed-level CIs, CM-G1/CM-G2 tables) |
+| `scripts/verify_run.py`, `pull_runs.sh` | Remote SHA256 generation, `rsync` transfer, and local checksum verification |
+| `tests/` | Unit tests and CPU end-to-end smoke suite (with `@pytest.mark.heavy` and `@pytest.mark.gpu`) |
+| `results/`, `replication/` | Frozen v1.0 CPU study outputs (79 E1 cells, X3, independent `70m->160m` replication) |
+| `runs/` | Gitignored per-run outputs (`manifest.json`, `cells/`, `maps/`, `c5/`, `logs/`, `analysis/`, `SHA256SUMS`) |
 
-## Reproduce
-```bash
-pip install -r requirements.txt
-python3 xscale/test_injection.py
-./xscale/queue_E1_v2.sh && ./xscale/queue_E1_A8.sh
-python3 xscale/analyse_E1.py
-python3 xscale/specdec_x3.py 48 96 && python3 xscale/analyse_X3.py
-```
-* **Compute:** everything ran on 4 CPU cores with 15 GB RAM and no GPU. A KL cell takes 6–25 minutes.
-* **Downloads:** models and data come from the HuggingFace Hub:
-  * EleutherAI/pythia-*
-  * NeelNanda/pile-10k
-  * Salesforce/wikitext
-* **Fitted maps:** maps are saved to `runs/` (git-ignored, about 4–16 MB each) and are needed by `diag_single_pos.py`.
-* **Seeds and data splits:**
-  * Fit sequences: Pile docs 0–4999.
-  * Eval sequences: Pile docs 5000–9999 and WikiText-103 test.
-  * Seeds are fixed per cell, and every result JSON records the eval-set hash.
+---
+
+## Where Results Live
+
+- **v1.0 CPU study (frozen):** raw per-cell JSONs in [`results/E1/`](results/E1/), summary tables in [`results/E1_tables.md`](results/E1_tables.md) and [`results/X3_tables.md`](results/X3_tables.md), independent replication in [`replication/REPORT.md`](replication/REPORT.md) and [`replication/results/`](replication/results/).
+- **v1.1 runs (local, gitignored):** written under `runs/<run_id>/` with SHA256 checksums and offline C5 outputs in `runs/<run_id>/analysis/{c5_summary.json,c5_tables.md}`.
+
+---
+
+## Open PI Decisions (`PENDING-PI`)
+
+1. **CM1:** Approve reframed similarity-vs-function headline (X3 / drafting moved to appendix).
+2. **CM2:** Choose C3 Qwen3 target (`Qwen/Qwen3-1.7B` vs. `Qwen/Qwen3-4B`; both supported in `configs/C3_qwen3.yaml`).
+3. **CM3:** Approve or defer optional C6 (upper-layer component patching) and C7 (`Pythia-6.9b` on A100 80GB).
+4. **CM4:** Execution order relative to RC.
+5. **C0 / C2 / C4 options:** Confirm proposed C0 tolerances, C2 layout (`24` cells recommended vs. `48` cells), and C4 layout (`12` cells seed 0 vs. `36` cells 3 seeds).

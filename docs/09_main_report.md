@@ -1,3 +1,5 @@
+> **Superseded by v1.1 plan (7 Dec 2026)** — historical v1.0 report kept for link compatibility; see [`docs/plan_v1.1.md`](plan_v1.1.md) and [`prereg/v1.1_proposed.md`](../prereg/v1.1_proposed.md).
+
 # Main report (D3)
 
 **Status:** final. All numbers come from `results/E1_tables.md`, `results/E1_summary.json`, `results/X3_summary.json`

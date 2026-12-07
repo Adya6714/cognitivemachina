@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=75.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cognitivemachina"
+version = "1.1.0"
+description = "Cross-scale latent representation stitching and similarity-vs-function evaluation"
+readme = "README.md"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "torch==2.15.0",
+    "transformers==5.24.1",
+    "datasets==5.2.0",
+    "numpy==2.5.3",
+    "scipy==1.18.1",
+    "matplotlib==3.11.2",
+    "pyyaml==6.0.3",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "ruff==0.17.6",
+]
+
+[tool.setuptools.packages.find]
+include = ["xscale*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = [
+    "heavy: slow CPU integration tests (models <= 410m or longer token sweeps)",
+    "gpu: tests requiring CUDA GPU or >1B model weights (skipped on CPU)",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+# Legacy v1.0 exploratory/analysis scripts kept intact from base commit e3a67f6
+"xscale/pilot*.py" = ["E401", "E402", "E701", "E702", "E731", "F401", "F841", "I001"]
+"xscale/analyse_*.py" = ["E401", "E402", "E701", "E702", "E731", "F841", "I001"]
+"xscale/figures_E1.py" = ["E401", "E402", "E701", "E702", "E731", "E741", "F841", "I001"]

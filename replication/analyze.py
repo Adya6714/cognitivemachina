@@ -4,9 +4,10 @@ values are averaged over seeds first (eval sequences are identical across seeds)
 sequence sampling only; seed-level means are reported separately."""
 import glob, json, sys
 from collections import defaultdict
+from pathlib import Path
 import numpy as np
 
-RES = "/home/user/cognitivemachina/replication/results"
+RES = str(Path(__file__).resolve().parent / "results")
 prefix = sys.argv[1] if len(sys.argv) > 1 else "S70m_T160m"
 B = 10000
 

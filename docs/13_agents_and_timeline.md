@@ -1,3 +1,5 @@
+> **Superseded by v1.1 plan (7 Dec 2026)** — historical v1.0 timeline kept for link compatibility; see [`docs/plan_v1.1.md`](plan_v1.1.md) and [`prereg/v1.1_proposed.md`](../prereg/v1.1_proposed.md).
+
 # Agents and timeline report
 
 *Written 2026-11-26, 06:40 UTC. Times are UTC and come from the git history and `00_decision_log.md`.*
