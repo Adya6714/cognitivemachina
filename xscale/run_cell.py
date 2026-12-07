@@ -55,6 +55,30 @@ from xscale.manifest import (
 from xscale.ridge import RidgeAcc
 
 
+def default_cell_id(src: str, tgt: str, k: int, obj: str, seed: int, method: str = "stitch") -> str:
+    if src.startswith("S:"):
+        s_tag = "S" + src[2:].replace("/", "_")
+    elif src.startswith("self:"):
+        s_tag = "self" + src.split(":")[1]
+    else:
+        s_tag = src.replace("/", "_")
+    t_tag = tgt.replace("/", "_")
+    m_tag = "" if method == "stitch" else f"_{method}"
+    return f"{s_tag}_T{t_tag}_k{k}_{obj}{m_tag}_s{seed}"
+
+
+def per_dim_r2_mean(Y: torch.Tensor, P: torch.Tensor) -> float:
+    Y32 = Y.float()
+    P32 = P.float()
+    ym = Y32.mean(0)
+    tot = ((Y32 - ym) ** 2).sum(0)
+    res = ((Y32 - P32) ** 2).sum(0)
+    valid = tot > 1e-12
+    if not bool(valid.any()):
+        return 0.0
+    return float((1.0 - res[valid] / tot[valid]).mean().item())
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser()
     p.add_argument("--src", required=True)
@@ -78,12 +102,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--threads", type=int, default=int(os.environ.get("E1_THREADS", "4")))
     p.add_argument("--deterministic", action="store_true")
     p.add_argument("--run_id", default=None)
+    p.add_argument("--run_dir", default=None)
+    p.add_argument("--cell_id", default=None)
     p.add_argument("--phase", default="cell")
     p.add_argument("--manifest_out", default=None)
     p.add_argument("--storage_gb", type=float, default=100.0)
+    p.add_argument("--c5_max_tokens", type=int, default=2048)
+    p.add_argument("--no_c5_tensors", action="store_true")
     p.add_argument("--map_out", default=None)
+    p.add_argument("--c5_out", default=None)
     p.add_argument("--progress_log", default=None)
-    p.add_argument("--out", required=True)
+    p.add_argument("--out", default=None)
     return p
 
 
@@ -97,10 +126,19 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
     configure_runtime(dev, threads=getattr(a, "threads", None))
 
     run_id = getattr(a, "run_id", None) or make_run_id("cell")
+    run_dir = getattr(a, "run_dir", None) or os.path.join("runs", run_id)
+    cell_id = getattr(a, "cell_id", None) or default_cell_id(a.src, a.tgt, int(a.k), a.obj, int(a.seed))
+    out_path = a.out or os.path.join(run_dir, "cells", f"{cell_id}.json")
+    map_path = a.map_out or os.path.join(run_dir, "maps", f"{cell_id}.pt")
+    c5_path = getattr(a, "c5_out", None) or os.path.join(run_dir, "c5", f"{cell_id}.pt")
+    progress_path = a.progress_log or os.path.join(run_dir, "logs", f"{cell_id}.log")
+    manifest_path = getattr(a, "manifest_out", None) or os.path.join(run_dir, "manifest.json")
+
     start_time_utc = utc_now_iso()
     if dev.type == "cuda":
         torch.cuda.synchronize()
     t_start = time.time()
+
     tok_tgt = tokenizer(a.tgt, revision=a.tgt_rev, use_pinned=use_pinned)
     tok_check = None
     src_name = a.src[2:] if a.src.startswith("S:") else None
@@ -203,10 +241,18 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
             acc = RidgeAcc(X.shape[-1], RTk.shape[-1], device=dev)
         acc.add(X[:, 1:], RTk[:, 1:])
         if a.obj == "kl":
-            cache.append((X.detach().clone(), RTk.detach().clone(), ids, lS.detach().clone() if lS is not None else None))
+            cache.append(
+                (
+                    X.detach().clone(),
+                    RTk.detach().clone(),
+                    ids,
+                    lS.detach().clone() if lS is not None else None,
+                )
+            )
         del RTk
 
     W0, b0 = acc.solve(1e-3, out_dtype=torch.float32)
+    r2_train_ridge = acc.train_r2(W0, b0)
     mx, my, Cxx, _, vy = acc.centered()
     sx = Cxx.diagonal().clamp_min(1e-8).sqrt().float()
     sy = vy.clamp_min(1e-8).sqrt().float()
@@ -218,9 +264,6 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
         X32 = X.float()
         return X32 @ W0 + b0 + (((X32 - mx) / sx) @ M / (M.shape[0] ** 0.5) + c) * sy
 
-    progress_path = a.progress_log or os.path.join(
-        "logs", "progress_" + os.path.basename(a.out).replace(".json", ".txt")
-    )
     train_log = []
     if a.obj == "kl":
         opt = torch.optim.Adam([M, c], lr=a.lr)
@@ -267,23 +310,34 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
     args_dict = dict(vars(a))
     args_dict["device"] = str(dev)
     args_dict["dtype"] = dtype_name(dt)
+    args_dict["out"] = out_path
+    args_dict["run_id"] = run_id
+    args_dict["cell_id"] = cell_id
 
     result: dict[str, Any] = {
+        "cell_id": cell_id,
+        "method": "stitch",
         "args": args_dict,
         "revisions": {
             "src": src_rev_resolved,
             "tgt": getattr(T, "_xscale_revision", None),
+            "tgt_family": getattr(T, "_xscale_family", None),
             "tokenizer_verified": tok_check,
         },
         "flops": {"source": src_flops, "stitched": stitch_flops, "target": target_flops},
         "train_log": train_log,
+        "r2_train_ridge": r2_train_ridge,
         "fit_hash": seq_hash(fit),
         "eval": {},
     }
 
+    c5_tensors: dict[str, dict[str, torch.Tensor]] = {}
+    c5_max_tokens = int(getattr(a, "c5_max_tokens", 2048))
+    save_c5_tensors = not getattr(a, "no_c5_tensors", False)
+
     for name, ev in evs.items():
         per: dict[str, dict[str, list[float]]] = {"stitched": {}, "source": {}, "target": {}}
-        Xs, Ys, Ps = [], [], []
+        Xs, Ys, YNs, Ps = [], [], [], []
         for i in range(0, a.n_eval, B):
             ids = ev[i : i + B]
             RT, lT = residuals(T, ids)
@@ -293,8 +347,10 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
                 H32[:, 0] = RT[a.k][:, 0].float()
                 H = H32.to(dtype=dt)
                 lq = run_upper(T, H, a.k)
+                yn_b = source_final_state(T, RT[a.k][:, 1:]).float()
             Xs.append(X[:, 1:].reshape(-1, X.shape[-1]).float())
             Ys.append(RT[a.k][:, 1:].reshape(-1, RT[a.k].shape[-1]).float())
+            YNs.append(yn_b.reshape(-1, yn_b.shape[-1]))
             Ps.append(H32[:, 1:].reshape(-1, H32.shape[-1]))
             n_pos = ids.shape[1] - 2
             if lS is not None:
@@ -310,20 +366,42 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
 
         X_all = torch.cat(Xs)
         Y_all = torch.cat(Ys)
+        YN_all = torch.cat(YNs)
         P_all = torch.cat(Ps)
         resid = ((Y_all - P_all) ** 2).sum()
         tot = ((Y_all - Y_all.mean(0)) ** 2).sum()
         r2_heldout = float(1 - resid / tot) if float(tot) > 0.0 else 0.0
-        sub = torch.randperm(
+        r2_dim_mean = per_dim_r2_mean(Y_all, P_all)
+
+        perm = torch.randperm(
             X_all.shape[0],
             generator=torch.Generator(device="cpu").manual_seed(0),
-        )[:4000].to(X_all.device)
+        )
+        sub = perm[:4000].to(X_all.device)
+        cka_raw = linear_cka(X_all[sub], Y_all[sub])
+        cka_mapped = linear_cka(P_all[sub], Y_all[sub])
+        cka_post_norm = linear_cka(X_all[sub], YN_all[sub])
+        cka_mapped_post_norm = linear_cka(P_all[sub], YN_all[sub])
+
         result["eval"][name] = {
             "per_seq": {k2: v for k2, v in per.items() if v},
             "r2_heldout": r2_heldout,
-            "cka": linear_cka(X_all[sub], Y_all[sub]),
+            "r2_dim_mean": r2_dim_mean,
+            "cka": cka_raw,
+            "cka_mapped": cka_mapped,
+            "cka_post_norm": cka_post_norm,
+            "cka_mapped_post_norm": cka_mapped_post_norm,
             "eval_hash": seq_hash(ev),
         }
+
+        if save_c5_tensors:
+            sub_c5 = perm[:c5_max_tokens].to(X_all.device)
+            c5_tensors[name] = {
+                "X_sub": X_all[sub_c5].detach().cpu(),
+                "Y_sub": Y_all[sub_c5].detach().cpu(),
+                "YN_sub": YN_all[sub_c5].detach().cpu(),
+                "P_sub": P_all[sub_c5].detach().cpu(),
+            }
 
     if dev.type == "cuda":
         torch.cuda.synchronize()
@@ -353,16 +431,24 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
         gpu_seconds=gpu_seconds,
         git_state=git_state,
         storage_gb=float(getattr(a, "storage_gb", 100.0)),
-        cells=[{"src": a.src, "tgt": a.tgt, "k": a.k, "obj": a.obj, "seed": a.seed, "out": a.out}],
+        cells=[
+            {
+                "cell_id": cell_id,
+                "src": a.src,
+                "tgt": a.tgt,
+                "k": a.k,
+                "obj": a.obj,
+                "seed": a.seed,
+                "out": out_path,
+            }
+        ],
     )
-    manifest_path = getattr(a, "manifest_out", None) or os.path.join("runs", run_id, "manifest.json")
     write_manifest(manifest, manifest_path)
 
     result["seconds"] = round(wall_seconds, 1)
     result["manifest"] = manifest
-    save_json(result, a.out)
+    save_json(result, out_path)
 
-    map_path = a.map_out or os.path.join("runs/E1", os.path.basename(a.out).replace(".json", ".pt"))
     map_dir = os.path.dirname(map_path)
     if map_dir:
         os.makedirs(map_dir, exist_ok=True)
@@ -379,6 +465,21 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
         },
         map_path,
     )
+
+    if save_c5_tensors:
+        c5_dir = os.path.dirname(c5_path)
+        if c5_dir:
+            os.makedirs(c5_dir, exist_ok=True)
+        torch.save(
+            {
+                "cell_id": cell_id,
+                "method": "stitch",
+                "args": args_dict,
+                "r2_train_ridge": r2_train_ridge,
+                "splits": c5_tensors,
+            },
+            c5_path,
+        )
 
     pe = result["eval"]["pile"]["per_seq"]
 
