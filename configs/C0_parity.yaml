@@ -1,0 +1,46 @@
+status: proposed
+pending_pi:
+  - C0_tolerances
+phase: C0
+description: "C0 parity harness: re-run 3 existing reference cells on GPU and require identical numbers within tolerance before new GPU spend."
+runner: parity
+device_default: cuda
+dtype_default: float32
+estimated_gpu_hours: 1.0
+estimated_storage_gb: 100.0
+tolerances:
+  cpu_mse_abs_kl_max: 1.0e-3
+  gpu_mse_rel_kl_max: 1.0e-3
+  gpu_kl_rel_max: 0.02
+  require_exact_data_hashes: true
+  require_seq_diff_within_seed0_ci: true
+defaults:
+  n_fit: 512
+  n_eval: 64
+  seq: 128
+  steps: 200
+  lr: 3.0e-3
+  batch_size: 8
+  method: stitch
+cells:
+  - cell_id: S70m_T410m_k12_mse_s0
+    src: S:70m
+    tgt: 410m
+    k: 12
+    obj: mse
+    method: stitch
+    seed: 0
+  - cell_id: S70m_T410m_k18_kl_s0
+    src: S:70m
+    tgt: 410m
+    k: 18
+    obj: kl
+    method: stitch
+    seed: 0
+  - cell_id: S160m_T410m_k24_kl_s0
+    src: S:160m
+    tgt: 410m
+    k: 24
+    obj: kl
+    method: stitch
+    seed: 0

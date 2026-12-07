@@ -85,6 +85,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tgt", required=True)
     p.add_argument("--k", type=int, required=True)
     p.add_argument("--obj", choices=["mse", "kl", "id"], required=True)
+    p.add_argument(
+        "--method",
+        choices=["stitch", "calibrated_source", "native_lowrank", "shuffled_control"],
+        default="stitch",
+    )
+    p.add_argument("--lowrank_r", type=int, default=64)
     p.add_argument("--train_to", choices=["target", "source"], default="target")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--n_fit", type=int, default=512)
@@ -117,6 +123,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def run_cell(a: argparse.Namespace) -> dict[str, Any]:
+    method = getattr(a, "method", "stitch")
+    if method in {"calibrated_source", "native_lowrank"}:
+        from xscale.c4_methods import run_c4_native_method
+
+        return run_c4_native_method(a)
+
     dev = parse_device(a.device)
     dt = parse_dtype(a.dtype)
     use_pinned = not getattr(a, "no_pinned_revisions", False)
@@ -127,7 +139,9 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
 
     run_id = getattr(a, "run_id", None) or make_run_id("cell")
     run_dir = getattr(a, "run_dir", None) or os.path.join("runs", run_id)
-    cell_id = getattr(a, "cell_id", None) or default_cell_id(a.src, a.tgt, int(a.k), a.obj, int(a.seed))
+    cell_id = getattr(a, "cell_id", None) or default_cell_id(
+        a.src, a.tgt, int(a.k), a.obj, int(a.seed), method=method
+    )
     out_path = a.out or os.path.join(run_dir, "cells", f"{cell_id}.json")
     map_path = a.map_out or os.path.join(run_dir, "maps", f"{cell_id}.pt")
     c5_path = getattr(a, "c5_out", None) or os.path.join(run_dir, "c5", f"{cell_id}.pt")
@@ -233,9 +247,17 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
     acc = None
     cache = []
     B = a.batch_size
+    fit_tgt = fit
+    if method == "shuffled_control":
+        from xscale.c4_methods import make_shuffled_permutation
+
+        perm_fit = make_shuffled_permutation(fit.shape[0], int(a.seed)).to(fit.device)
+        fit_tgt = fit[perm_fit]
+
     for i in range(0, a.n_fit, B):
         ids = fit[i : i + B]
-        RTk = residual_at(T, ids, a.k)
+        ids_tgt = fit_tgt[i : i + B]
+        RTk = residual_at(T, ids_tgt, a.k)
         X, lS = source_fit(ids, RTk)
         if acc is None:
             acc = RidgeAcc(X.shape[-1], RTk.shape[-1], device=dev)
@@ -245,7 +267,7 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
                 (
                     X.detach().clone(),
                     RTk.detach().clone(),
-                    ids,
+                    ids_tgt,
                     lS.detach().clone() if lS is not None else None,
                 )
             )
@@ -316,7 +338,7 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
 
     result: dict[str, Any] = {
         "cell_id": cell_id,
-        "method": "stitch",
+        "method": method,
         "args": args_dict,
         "revisions": {
             "src": src_rev_resolved,
@@ -438,6 +460,7 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
                 "tgt": a.tgt,
                 "k": a.k,
                 "obj": a.obj,
+                "method": method,
                 "seed": a.seed,
                 "out": out_path,
             }
@@ -462,6 +485,7 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
             "sx": sx.detach().cpu(),
             "sy": sy.detach().cpu(),
             "obj": a.obj,
+            "method": method,
         },
         map_path,
     )
@@ -473,7 +497,7 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
         torch.save(
             {
                 "cell_id": cell_id,
-                "method": "stitch",
+                "method": method,
                 "args": args_dict,
                 "r2_train_ridge": r2_train_ridge,
                 "splits": c5_tensors,

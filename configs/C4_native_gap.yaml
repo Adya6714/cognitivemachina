@@ -1,0 +1,48 @@
+status: proposed
+pending_pi:
+  - C4_layout
+phase: C4
+description: "C4 native-gap diagnosis: calibrated_source, native_lowrank (zero-init), and shuffled_control on 410m target."
+device_default: cuda
+dtype_default: float32
+recommended_option: option_12
+defaults:
+  n_fit: 512
+  n_eval: 64
+  seq: 128
+  steps: 200
+  lr: 3.0e-3
+  batch_size: 8
+  lowrank_r: 64
+  obj: kl
+options:
+  option_12:
+    label: "12 cells: 3 methods x 2 sources (70m, 160m) x 2 depths (18, 24) on 410m, seed 0 [PI-layout]"
+    status: proposed_recommended
+    estimated_gpu_hours: 3.0
+    estimated_storage_gb: 100.0
+    matrix:
+      methods: [calibrated_source, native_lowrank, shuffled_control]
+      pairs:
+        - src: S:70m
+          tgt: 410m
+          depths: [18, 24]
+        - src: S:160m
+          tgt: 410m
+          depths: [18, 24]
+      seeds: [0]
+  option_36:
+    label: "36 cells: 3 methods x 2 sources (70m, 160m) x 2 depths (18, 24) on 410m, seeds 0..2 [PENDING-PI]"
+    status: proposed
+    estimated_gpu_hours: 9.0
+    estimated_storage_gb: 100.0
+    matrix:
+      methods: [calibrated_source, native_lowrank, shuffled_control]
+      pairs:
+        - src: S:70m
+          tgt: 410m
+          depths: [18, 24]
+        - src: S:160m
+          tgt: 410m
+          depths: [18, 24]
+      seeds: [0, 1, 2]

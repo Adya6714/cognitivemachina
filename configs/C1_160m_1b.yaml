@@ -1,0 +1,23 @@
+status: proposed
+phase: C1
+description: "C1 decisive cross-target cell: Pythia 160m -> 1b at k=12 (3/4 depth) and k=16 (terminal), 3 paired seeds."
+gate: CM-G1
+device_default: cuda
+dtype_default: float32
+estimated_gpu_hours: 2.0
+estimated_storage_gb: 100.0
+defaults:
+  n_fit: 512
+  n_eval: 64
+  seq: 128
+  steps: 200
+  lr: 3.0e-3
+  batch_size: 8
+  obj: kl
+  method: stitch
+matrix:
+  pairs:
+    - src: S:160m
+      tgt: 1b
+      depths: [12, 16]
+  seeds: [0, 1, 2]

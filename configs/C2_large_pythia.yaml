@@ -1,0 +1,53 @@
+status: proposed
+pending_pi:
+  - C2_layout
+phase: C2
+description: "C2 larger Pythia targets (1.4b, 2.8b). Supports both 24-cell (recommended, ~Rs 790) and 48-cell layouts (PENDING-PI)."
+gate: CM-G2
+device_default: cuda
+dtype_default: float32
+recommended_option: option_24
+defaults:
+  n_fit: 512
+  n_eval: 64
+  seq: 128
+  steps: 200
+  lr: 3.0e-3
+  batch_size: 8
+  obj: kl
+  method: stitch
+options:
+  option_24:
+    label: "24 cells (1 source per target: 160m->1.4b, 410m->2.8b) [PI-recommended, fits ~Rs 790]"
+    status: proposed_recommended
+    estimated_gpu_hours: 8.0
+    estimated_storage_gb: 100.0
+    matrix:
+      pairs:
+        - src: S:160m
+          tgt: 1.4b
+          depths: [6, 12, 18, 24]
+        - src: S:410m
+          tgt: 2.8b
+          depths: [8, 16, 24, 32]
+      seeds: [0, 1, 2]
+  option_48:
+    label: "48 cells (2 sources 70m & 160m into 1.4b & 2.8b, 4 depths, 3 seeds) [PENDING-PI]"
+    status: proposed
+    estimated_gpu_hours: 16.0
+    estimated_storage_gb: 100.0
+    matrix:
+      pairs:
+        - src: S:70m
+          tgt: 1.4b
+          depths: [6, 12, 18, 24]
+        - src: S:160m
+          tgt: 1.4b
+          depths: [6, 12, 18, 24]
+        - src: S:70m
+          tgt: 2.8b
+          depths: [8, 16, 24, 32]
+        - src: S:160m
+          tgt: 2.8b
+          depths: [8, 16, 24, 32]
+      seeds: [0, 1, 2]
