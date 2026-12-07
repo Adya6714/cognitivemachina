@@ -83,7 +83,7 @@ Run the 3-cell C0 parity harness against [`results/E1/`](../results/E1/):
 uv run python -m xscale.parity --device cuda --dtype float32 --out_dir runs/c0_parity
 ```
 Inspect `runs/c0_parity/parity_report.json`:
-- Verify `"status": "PASSED"` and `"passed": true`.
+- Verify `"status": "PASS"` and `"passed": true`.
 - Verify all `fit_hash` (`33b5f0a95158`) and `eval_hash` (`pile: 3f34b72b713e`, `wiki: 93c29737f75a`) match identically (`DATA_DRIFT` absent).
 - Verify CPU/GPU tolerances:
   - MSE (`S70m_T410m_k12_mse_s0`): GPU `rel_diff <= 1e-3`
