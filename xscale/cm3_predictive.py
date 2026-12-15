@@ -18,6 +18,17 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 
+# User-facing programme labels (PRIORITY 3 brief) ↔ internal condition IDs
+PROGRAMME_CONDITION_MAP = {
+    "A_native_source_drafting": "E_native_source",
+    "B_token_level_distillation": "F_draft_head",  # param-matched token CE/KL head
+    "C_hidden_state_mse": "A_mse_hidden",
+    "D_distribution_kl": "B_kl_output",
+    "E_jepa_latent_prediction": "C_jepa_latent",
+    "F_combined_latent_and_token": "D_combined",
+}
+
+
 @dataclass
 class AntiCollapseStats:
     predictor_std: float
@@ -410,12 +421,14 @@ def run_cm3_cpu_pilot(
         "seed": seed,
         "dims": {"d_src": d_src, "d_tgt": d_tgt, "d_lat": d_lat, "vocab": vocab},
         "steps": steps,
+        "programme_condition_map": PROGRAMME_CONDITION_MAP,
         "conditions": [asdict(r) for r in results],
         "breakeven_example": be,
         "notes": [
             "Synthetic linked representations only — not a real-model result.",
             "Do not claim speculative decoding speed-up from this reference.",
             "Novelty claims require literature audit in docs/CM3_predictive_latent.md.",
+            "Programme labels A–F map via programme_condition_map; E is native drafting (no train).",
         ],
     }
 

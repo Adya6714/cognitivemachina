@@ -8,7 +8,12 @@ import torch
 
 from xscale.analyze_c4_cached import analyze_native_gap, to_markdown
 from xscale.c4_methods import make_shuffled_permutation
-from xscale.cm3_predictive import anti_collapse, drafting_breakeven, run_cm3_cpu_pilot
+from xscale.cm3_predictive import (
+    PROGRAMME_CONDITION_MAP,
+    anti_collapse,
+    drafting_breakeven,
+    run_cm3_cpu_pilot,
+)
 
 
 def test_cm3_cpu_pilot_runs_all_conditions() -> None:
@@ -16,6 +21,8 @@ def test_cm3_cpu_pilot_runs_all_conditions() -> None:
     names = {c["condition"] for c in out["conditions"]}
     assert {"A_mse_hidden", "B_kl_output", "C_jepa_latent", "D_combined", "E_native_source", "F_draft_head"} <= names
     assert out["breakeven_example"]["cost_per_token_spec"] > 0
+    assert out["programme_condition_map"]["A_native_source_drafting"] == "E_native_source"
+    assert PROGRAMME_CONDITION_MAP["E_jepa_latent_prediction"] == "C_jepa_latent"
     for c in out["conditions"]:
         if c["anti_collapse"] is not None:
             assert "collapsed" in c["anti_collapse"]

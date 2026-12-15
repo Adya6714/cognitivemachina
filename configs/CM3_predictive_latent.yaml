@@ -12,19 +12,33 @@ dtype_default: float32
 research_question: >
   Can an adapter trained to predict future computational representations outperform
   conventional representation matching under equivalent budgets?
+# Programme brief A–F (PRIORITY 3) ↔ internal condition IDs in xscale/cm3_predictive.py
+programme_condition_map:
+  A_native_source_drafting: E_native_source
+  B_token_level_distillation: F_draft_head
+  C_hidden_state_mse: A_mse_hidden
+  D_distribution_kl: B_kl_output
+  E_jepa_latent_prediction: C_jepa_latent
+  F_combined_latent_and_token: D_combined
 conditions:
   - id: A
     name: mse_hidden_state
+    programme_label: C
   - id: B
     name: output_kl
+    programme_label: D
   - id: C
     name: jepa_predictive_latent
+    programme_label: E
   - id: D
     name: combined_latent_functional
+    programme_label: F
   - id: E
     name: native_source_baseline
+    programme_label: A
   - id: F
     name: param_matched_draft_head
+    programme_label: B
 constraints:
   identical_inference_information: true
   no_future_token_leakage: true
