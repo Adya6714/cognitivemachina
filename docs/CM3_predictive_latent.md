@@ -114,3 +114,34 @@ X3 already shows formula error and preserves the **negative drafting** lesson fo
 ## 8. Relation to E1 negatives
 
 E1 established \(G<0\) for affine stitches. CM3 asks whether a **different objective** (predictive latent) changes that under matched budgets. A null result is informative for RQ3. A positive offline KL that still loses to native source (E) remains a representation finding, not a systems win.
+
+---
+
+## 9. Architecture audit checklist (CPU reference + future pilot)
+
+| Requirement | Status in `xscale/cm3_predictive.py` |
+|---|---|
+| Future gold tokens never enter predictor inputs | **PASS** — synthetic \(x\) is prefix features only; labels \(y\) are stop-grad targets |
+| Anti-collapse diagnostics | **PASS** — std floor + variance penalty; `collapsed` flag |
+| Predictable token identity controlled | **PARTIAL** — synthetic linear link; real-model pilot must log top-1 leakage probes |
+| Matched budgets / accessible information A–F | **PASS** — shared steps/lr; param & FLOP fields logged |
+| Target upper-layer cost in break-even | **PASS** — `drafting_breakeven(..., c_verify_per_accepted=...)` |
+| Native drafting baseline E | **PASS** |
+| Exact speculative verification semantics | **DOCUMENTED** — Leviathan accept/reject; not implemented as a full SD loop in CPU reference |
+| No speedup from KL/acceptance alone | **ENFORCED in docs** |
+
+---
+
+## 10. Formal go / no-go (minimal pilot → larger system)
+
+**Minimal architecture pilot (CPU or ≤₹250 GPU):** conditions A, B, C, E at predeclared depths; paired seeds; anti-collapse must not fire.
+
+| Gate | Go | No-go |
+|---|---|---|
+| G0 Representation | C or D improves held-out target KL vs A under matched adapter FLOPs | Only wins with higher param/FLOP budget |
+| G1 Native baseline | Teacher-forced draft_accept_estimate **and** KL beat condition E (native source) with seed-level support | Loses to E (same failure mode as E1 stitches) |
+| G2 Collapse | predictor_std above floor on eval | Collapse or trivial constant predictor |
+| G3 Leakage | No future-token features in inputs; scrub audit passes | Any gold future token in predictor features |
+| G4 Systems (only after G1) | End-to-end latency beats target-only with verify cost included | Claim from offline KL/acceptance alone |
+
+**Larger system implementation is authorised only if G0–G3 pass.** G4 is required before any speedup claim.

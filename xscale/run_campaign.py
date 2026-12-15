@@ -8,6 +8,7 @@ Supports:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import time
@@ -71,6 +72,65 @@ def _expand_matrix(matrix: dict[str, Any], defaults: dict[str, Any]) -> list[dic
     return cells
 
 
+def _merge_required_controls(cells: list[dict[str, Any]], spec: dict[str, Any], defaults: dict[str, Any]) -> list[dict[str, Any]]:
+    """Append executable required_controls (matrix and/or cells) — not metadata-only."""
+    out = list(cells)
+    controls = spec.get("required_controls") or {}
+    if not controls and "required_controls" in defaults:
+        controls = defaults.get("required_controls") or {}
+    if "cells" in controls:
+        for c in controls["cells"]:
+            merged = dict(defaults, **c)
+            merged.setdefault(
+                "cell_id",
+                default_cell_id(
+                    merged["src"],
+                    merged["tgt"],
+                    int(merged["k"]),
+                    merged["obj"],
+                    int(merged.get("seed", 0)),
+                    method=merged.get("method", "stitch"),
+                ),
+            )
+            out.append(merged)
+    if "matrix" in controls:
+        out.extend(_expand_matrix(controls["matrix"], defaults))
+    # Deduplicate by cell_id while preserving order
+    seen: set[str] = set()
+    uniq: list[dict[str, Any]] = []
+    for c in out:
+        cid = c["cell_id"]
+        if cid in seen:
+            continue
+        seen.add(cid)
+        uniq.append(c)
+    return uniq
+
+
+def _resolve_cells_from_spec(spec: dict[str, Any], defaults: dict[str, Any]) -> list[dict[str, Any]]:
+    if "cells" in spec:
+        cells = []
+        for c in spec["cells"]:
+            merged = dict(defaults, **c)
+            merged.setdefault(
+                "cell_id",
+                default_cell_id(
+                    merged["src"],
+                    merged["tgt"],
+                    int(merged["k"]),
+                    merged["obj"],
+                    int(merged.get("seed", 0)),
+                    method=merged.get("method", "stitch"),
+                ),
+            )
+            cells.append(merged)
+    elif "matrix" in spec:
+        cells = _expand_matrix(spec["matrix"], defaults)
+    else:
+        raise ValueError("Campaign option/spec missing cells/matrix")
+    return _merge_required_controls(cells, spec, defaults)
+
+
 def resolve_option_specs(cfg: dict[str, Any], option: str | None = None) -> list[dict[str, Any]]:
     """Return list of resolved option summaries (either selected option or all options)."""
     defaults = dict(cfg.get("defaults") or {})
@@ -85,14 +145,11 @@ def resolve_option_specs(cfg: dict[str, Any], option: str | None = None) -> list
         out = []
         for key in keys:
             spec = opts[key]
-            cells = (
-                [dict(defaults, **c) for c in spec["cells"]]
-                if "cells" in spec
-                else _expand_matrix(spec["matrix"], defaults)
-            )
+            cells = _resolve_cells_from_spec(spec, defaults)
             gpu_hours = float(spec.get("estimated_gpu_hours", cfg.get("estimated_gpu_hours", 0.0)))
             storage_gb = float(spec.get("estimated_storage_gb", cfg.get("estimated_storage_gb", DEFAULT_STORAGE_GB)))
             cost = estimate_cost(gpu_hours=gpu_hours, storage_gb=storage_gb)
+            ceiling = spec.get("budget_ceiling_inr", cfg.get("budget_ceiling_inr"))
             out.append(
                 {
                     "option": key,
@@ -101,33 +158,21 @@ def resolve_option_specs(cfg: dict[str, Any], option: str | None = None) -> list
                     "n_cells": len(cells),
                     "cells": cells,
                     "cost": cost,
+                    "budget_ceiling_inr": ceiling,
+                    "within_ceiling": None if ceiling is None else cost["total_inr"] <= float(ceiling),
                 }
             )
         return out
 
-    if "cells" in cfg:
-        cells = []
-        for c in cfg["cells"]:
-            merged = dict(defaults, **c)
-            merged.setdefault(
-                "cell_id",
-                default_cell_id(
-                    merged["src"],
-                    merged["tgt"],
-                    int(merged["k"]),
-                    merged["obj"],
-                    int(merged.get("seed", 0)),
-                    method=merged.get("method", "stitch"),
-                ),
-            )
-            cells.append(merged)
-    elif "matrix" in cfg:
-        cells = _expand_matrix(cfg["matrix"], defaults)
+    if "cells" in cfg or "matrix" in cfg:
+        cells = _resolve_cells_from_spec(cfg, defaults)
     else:
         raise ValueError(f"Campaign config {cfg.get('phase')} missing cells/matrix/options")
 
     gpu_hours = float(cfg.get("estimated_gpu_hours", 0.0))
     storage_gb = float(cfg.get("estimated_storage_gb", DEFAULT_STORAGE_GB))
+    cost = estimate_cost(gpu_hours=gpu_hours, storage_gb=storage_gb)
+    ceiling = cfg.get("budget_ceiling_inr")
     return [
         {
             "option": "default",
@@ -135,7 +180,9 @@ def resolve_option_specs(cfg: dict[str, Any], option: str | None = None) -> list
             "status": cfg.get("status", "proposed"),
             "n_cells": len(cells),
             "cells": cells,
-            "cost": estimate_cost(gpu_hours=gpu_hours, storage_gb=storage_gb),
+            "cost": cost,
+            "budget_ceiling_inr": ceiling,
+            "within_ceiling": None if ceiling is None else cost["total_inr"] <= float(ceiling),
         }
     ]
 
@@ -159,12 +206,18 @@ def format_dry_run(config_paths: list[str | Path], option: str | None = None, sh
         specs = resolve_option_specs(cfg, option=option)
         for sp in specs:
             c = sp["cost"]
+            ceil = sp.get("budget_ceiling_inr")
+            ceil_tag = ""
+            if ceil is not None:
+                ok = sp.get("within_ceiling")
+                ceil_tag = f" | ceiling=Rs {float(ceil):.2f} ({'OK' if ok else 'OVER'})"
+            mode = c.get("billing_mode", "catalogue_plus_gst")
             lines.append(
                 f"  [{sp['option']}] {sp['label']}\n"
                 f"    cells={sp['n_cells']} | est_gpu_hours={c['gpu_hours']:.2f}h "
-                f"| compute=Rs {c['compute_inr']:.2f} (@ Rs {c['compute_inr_per_hour']:.2f}/h incl GST) "
+                f"| compute=Rs {c['compute_inr']:.2f} (@ Rs {c['compute_inr_per_hour']:.2f}/h; {mode}) "
                 f"| storage=Rs {c['storage_inr']:.2f} (@ Rs {c['storage_inr_per_100gb_hour']:.2f}/h/100GB) "
-                f"| total=Rs {c['total_inr']:.2f}"
+                f"| total=Rs {c['total_inr']:.2f}{ceil_tag}"
             )
             if show_cells:
                 lines.append("    cell_ids: " + ", ".join(cell["cell_id"] for cell in sp["cells"]))
@@ -200,6 +253,8 @@ def run_campaign(
     run_id: str | None = None,
     c5_max_tokens: int = 2048,
     no_c5_tensors: bool = False,
+    resume: bool = True,
+    enforce_budget: bool = True,
 ) -> dict[str, Any]:
     cfg = load_campaign_config(config_path)
     if "options" in cfg and option is None:
@@ -211,6 +266,13 @@ def run_campaign(
     assert len(specs) == 1
     chosen = specs[0]
     cells = chosen["cells"]
+    ceiling = chosen.get("budget_ceiling_inr")
+    if enforce_budget and ceiling is not None and chosen.get("within_ceiling") is False:
+        raise RuntimeError(
+            f"Estimated campaign total Rs {chosen['cost']['total_inr']:.2f} exceeds "
+            f"budget_ceiling_inr=Rs {float(ceiling):.2f}. Refuse to start. "
+            "Lower scope, switch GPU/billing mode, or raise the ceiling explicitly."
+        )
 
     dev = parse_device(device or cfg.get("device_default", "cpu"))
     dt_str = dtype or cfg.get("dtype_default", "float32")
@@ -221,6 +283,7 @@ def run_campaign(
     rid = run_id or make_run_id(phase.lower())
     run_dir = Path("runs") / rid
     run_dir.mkdir(parents=True, exist_ok=True)
+    pause_path = run_dir / "PAUSED.json"
 
     # Pre-verify identical tokenizers for all S:<model> -> <tgt> pairs before running any cell.
     verified_pairs: dict[str, Any] = {}
@@ -242,6 +305,20 @@ def run_campaign(
             dtype=dt_str,
             out_dir=str(run_dir),
         )
+        # Automatic pause: parity failure blocks downstream phases
+        if not rep.get("passed", rep.get("status") == "PASS"):
+            pause = {
+                "status": "PAUSED",
+                "reason": "C0_PARITY_FAILED",
+                "parity_status": rep.get("status"),
+                "run_id": rid,
+                "time_utc": utc_now_iso(),
+            }
+            pause_path.write_text(json.dumps(pause, indent=2), encoding="utf-8")
+            raise RuntimeError(
+                f"C0 parity failed (status={rep.get('status')}). Wrote {pause_path}. "
+                "Do not start C1–CM2 until parity PASS."
+            )
         return rep
 
     start_utc = utc_now_iso()
@@ -252,9 +329,56 @@ def run_campaign(
     cell_records: list[dict[str, Any]] = []
     model_names: list[str] = []
     seeds: set[int] = set()
+    skipped = 0
     for cell in cells:
         model_names.extend([cell["src"], cell["tgt"]])
         seeds.add(int(cell["seed"]))
+        cell_id = cell["cell_id"]
+        out_path = run_dir / "cells" / f"{cell_id}.json"
+        if resume and out_path.exists():
+            skipped += 1
+            prev = json.loads(out_path.read_text(encoding="utf-8"))
+            cell_records.append(
+                {
+                    "cell_id": cell_id,
+                    "src": cell["src"],
+                    "tgt": cell["tgt"],
+                    "k": int(cell["k"]),
+                    "obj": cell["obj"],
+                    "method": cell.get("method", "stitch"),
+                    "seed": int(cell["seed"]),
+                    "seconds": prev.get("seconds"),
+                    "out": str(out_path),
+                    "resumed": True,
+                }
+            )
+            continue
+
+        # Runtime budget guard using wall clock so far
+        if enforce_budget and ceiling is not None and dev.type == "cuda":
+            elapsed_h = (time.time() - t0) / 3600.0
+            live = estimate_cost(
+                gpu_hours=elapsed_h,
+                storage_gb=float(cfg.get("estimated_storage_gb", DEFAULT_STORAGE_GB)),
+                wall_hours=elapsed_h,
+            )
+            if live["total_inr"] > float(ceiling):
+                pause = {
+                    "status": "PAUSED",
+                    "reason": "BUDGET_CEILING",
+                    "spent_estimate_inr": live["total_inr"],
+                    "ceiling_inr": float(ceiling),
+                    "completed_cells": len(cell_records),
+                    "next_cell_id": cell_id,
+                    "run_id": rid,
+                    "time_utc": utc_now_iso(),
+                }
+                pause_path.write_text(json.dumps(pause, indent=2), encoding="utf-8")
+                raise RuntimeError(
+                    f"Automatic pause: live cost estimate Rs {live['total_inr']:.2f} "
+                    f"exceeded ceiling Rs {float(ceiling):.2f}. Wrote {pause_path}."
+                )
+
         ns = SimpleNamespace(
             src=cell["src"],
             tgt=cell["tgt"],
@@ -280,7 +404,7 @@ def run_campaign(
             deterministic=bool(cell.get("deterministic", False)),
             run_id=rid,
             run_dir=str(run_dir),
-            cell_id=cell["cell_id"],
+            cell_id=cell_id,
             phase=phase,
             manifest_out=str(run_dir / "manifest.cell_tmp.json"),
             storage_gb=float(cfg.get("estimated_storage_gb", DEFAULT_STORAGE_GB)),
@@ -291,7 +415,24 @@ def run_campaign(
             progress_log=None,
             out=None,
         )
-        res = run_cell(ns)
+        try:
+            res = run_cell(ns)
+        except Exception as exc:
+            pause = {
+                "status": "PAUSED",
+                "reason": "CELL_FAILURE",
+                "error": repr(exc),
+                "failed_cell_id": cell_id,
+                "completed_cells": len(cell_records),
+                "run_id": rid,
+                "time_utc": utc_now_iso(),
+                "recovery": "Re-run same --run_id with resume=True to skip completed cells.",
+            }
+            pause_path.write_text(json.dumps(pause, indent=2), encoding="utf-8")
+            raise RuntimeError(
+                f"Cell {cell_id} failed; automatic pause written to {pause_path}. "
+                "Resume with the same --run_id after fixing the fault."
+            ) from exc
         cell_records.append(
             {
                 "cell_id": res["cell_id"],
@@ -303,6 +444,7 @@ def run_campaign(
                 "seed": int(cell["seed"]),
                 "seconds": res.get("seconds"),
                 "out": res["args"]["out"],
+                "resumed": False,
             }
         )
 
@@ -333,7 +475,12 @@ def run_campaign(
         git_state=git_state,
         storage_gb=float(cfg.get("estimated_storage_gb", DEFAULT_STORAGE_GB)),
         cells=cell_records,
-        extra={"tokenizer_verified": verified_pairs, "config_status": cfg.get("status", "proposed")},
+        extra={
+            "tokenizer_verified": verified_pairs,
+            "config_status": cfg.get("status", "proposed"),
+            "budget_ceiling_inr": ceiling,
+            "skipped_resumed_cells": skipped,
+        },
     )
     write_manifest(manifest, run_dir / "manifest.json")
 
@@ -356,6 +503,12 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--run_id", default=None)
     p.add_argument("--c5_max_tokens", type=int, default=2048)
     p.add_argument("--no_c5_tensors", action="store_true")
+    p.add_argument("--no-resume", action="store_true", help="Re-run cells even if cell JSON already exists")
+    p.add_argument(
+        "--no-enforce-budget",
+        action="store_true",
+        help="Skip pre-flight / live budget ceiling enforcement (not recommended)",
+    )
     args = p.parse_args(argv)
 
     if args.all:
@@ -383,6 +536,8 @@ def main(argv: list[str] | None = None) -> None:
         run_id=args.run_id,
         c5_max_tokens=args.c5_max_tokens,
         no_c5_tensors=args.no_c5_tensors,
+        resume=not args.no_resume,
+        enforce_budget=not args.no_enforce_budget,
     )
     print(f"Completed run {res['run_id']} -> {res['run_dir']}", flush=True)
 

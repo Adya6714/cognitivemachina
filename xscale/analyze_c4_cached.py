@@ -75,6 +75,19 @@ def analyze_native_gap(results_dir: Path) -> dict[str, Any]:
         "gap_rows": rows,
         "klsrc_rows": klsrc_rows,
         "objective_k12": hobj,
+        "cheapest_separating_order": [
+            "1_klsrc_head_interface",
+            "2_mse_vs_kl_vs_600step_optimization",
+            "3_identity_equal_size_geometry",
+            "4_temperature_calibration_cpu",
+            "5_residual_rms_scale",
+            "6_native_lowrank_or_shuffled_gpu",
+        ],
+        "justify_new_drafting_architecture_if": [
+            "steps_1_to_4_do_not_close_native_gap",
+            "proposal_beats_native_source_on_policy_overlap",
+            "break_even_includes_target_verify_cost",
+        ],
         "cpu_feasible_next": [
             "calibrated temperature grid if source/target logits re-extracted on CPU",
             "inspect residual RMS once maps regenerated",

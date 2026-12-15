@@ -1,6 +1,6 @@
 # cognitivemachina — Cross-Scale Latent Stitching & Similarity-vs-Function Evaluation
 
-**Repository state (`prep/v1.1`):** GPU-ready code, pinned revisions, C0 parity harness, C4 diagnostic methods, C5 offline analyzer, proposed C0–C4 / CM2 / CM3 configs, programme-integration docs, and CPU smoke tests are prepared and awaiting PI decisions (`CM1–CM4`) before any GPU spend. Cognitive Machina is the representation-transfer track of the broader Computational Reasoning programme (see `docs/PROGRAMME_INTEGRATION.md`) — results are **not** pooled across programmes. Existing v1.0 CPU results (`results/`, `replication/results/`) and frozen v1.0 preregistrations (`docs/05_preregistration_E1.md`, `07_preregistration_X3.md`, `11_preregistration_R1.md`) are untouched. **Do not claim speculative-decoding speed-up**; X3 negatives are preserved.
+**Repository state (`prep/v1.1`):** GPU-ready code, pinned revisions, C0 parity harness, C4 diagnostic methods, C5 offline analyzer, proposed C0–C4 / CM2 / CM3 configs, programme-integration docs, and CPU smoke tests are prepared. **Proposed framing:** geometric similarity vs functional usability (X3 + native-source negatives preserved; no speculative-decoding speed-up). Scientific decisions and production audit: [`docs/SCIENTIFIC_REVIEW_v1.1.md`](docs/SCIENTIFIC_REVIEW_v1.1.md). Cognitive Machina is the representation-transfer track of Computational Reasoning (`docs/PROGRAMME_INTEGRATION.md`) — results are **not** pooled. Frozen v1.0 results/preregs untouched. **No automatic prereg freeze.** Billing rates are configurable (`configs/billing.yaml`).
 
 ---
 
@@ -81,12 +81,12 @@ See [`docs/RUNBOOK.md`](docs/RUNBOOK.md) for the step-by-step JarvisLabs A100 40
 
 ## Open PI Decisions (`PENDING-PI`)
 
-1. **CM1:** Approve reframed similarity-vs-function headline (X3 / drafting moved to appendix).
-2. **CM2:** Choose C3 Qwen3 target (`Qwen/Qwen3-1.7B` vs. `Qwen/Qwen3-4B`; both supported in `configs/C3_qwen3.yaml`).
-3. **CM3:** Approve or defer optional C6 (upper-layer component patching) and C7 (`Pythia-6.9b` on A100 80GB).
-4. **CM4:** Execution order relative to Computational Reasoning / RC.
-5. **C0 / C2 / C4 options:** Confirm proposed C0 tolerances, C2 layout (`24` cells recommended vs. `48` cells), and C4 layout (`12` cells seed 0 vs. `36` cells 3 seeds).
-6. **C0+C1 budget:** Dry-run total ≈ ₹302.10 vs ₹300 ceiling (storage overage) — accept, spot, or trim volume.
-7. **Freeze:** Do **not** auto-freeze `prereg/v1.1_proposed.md`; freeze only on explicit PI action.
+**Recorded 2026-12-15 (still proposed, not frozen):** similarity-vs-function framing adopted; CM2 = Qwen3-0.6B→1.7B with required shuffled controls; C0+C1 ceiling ₹320; C6/C7 deferred; CM3 exploratory; billing configurable.
 
-See [`docs/CM_READINESS.md`](docs/CM_READINESS.md) for exact future GPU commands.
+Still open:
+1. **Freeze** `prereg/v1.1_proposed.md` + C0 tolerances explicitly.
+2. **C2 / C4** layouts and whether to authorise C4 GPU after CPU diagnosis.
+3. **CM4** execution order vs Computational Reasoning.
+4. Confirm whether JarvisLabs catalogue rates are GST-exclusive (default) or inclusive (`CM_GST_INCLUDED_IN_CATALOGUE=1`).
+
+See [`docs/CM_READINESS.md`](docs/CM_READINESS.md) and [`docs/SCIENTIFIC_REVIEW_v1.1.md`](docs/SCIENTIFIC_REVIEW_v1.1.md).

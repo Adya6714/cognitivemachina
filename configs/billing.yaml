@@ -1,0 +1,46 @@
+# Configurable JarvisLabs billing rates for Cognitive Machina cost estimates.
+# status: operational config (not a scientific freeze).
+#
+# Evidence (2026-12-15, jarvislabs.ai/in):
+# - Catalogue on-demand A100 40GB = Rs 84.24/h
+# - Catalogue A30 = Rs 38.88/h; A100 80GB = Rs 140.94/h
+# - FAQ: "Storage and any applicable taxes are additional."
+# - Top-ups issue GST tax invoices.
+#
+# Interpretation used by default in this repo:
+# - Catalogue rates are treated as GST-EXCLUSIVE base compute.
+# - Default billed compute = base * (1 + gst_rate) with gst_rate=0.18
+#   → A100 40GB billed = Rs 99.40/h
+#
+# Computational Reasoning previously logged Rs 84.24/h as "GST-inclusive".
+# That conflicts with the public FAQ wording. Do NOT silently reconcile:
+# keep both modes configurable and record which mode was used in manifests.
+#
+# Override without code edits:
+#   export CM_COMPUTE_BASE_INR_PER_HOUR=84.24
+#   export CM_GST_RATE=0.18
+#   export CM_GST_INCLUDED_IN_CATALOGUE=0   # 0=exclusive (default), 1=inclusive
+#   export CM_STORAGE_INR_PER_GB_PER_HOUR=0.0130
+
+provider: JarvisLabs
+currency: INR
+checked_date: "2026-12-15"
+catalogue_source: "https://jarvislabs.ai/in"
+gst_included_in_catalogue: false
+gst_rate: 0.18
+storage_inr_per_gb_per_hour: 0.0130
+default_storage_gb: 100.0
+gpus:
+  A100_40GB:
+    catalogue_inr_per_hour: 84.24
+    spot_catalogue_inr_per_hour: 74.52
+  A100_80GB:
+    catalogue_inr_per_hour: 140.94
+    spot_catalogue_inr_per_hour: 84.24
+  A30:
+    catalogue_inr_per_hour: 38.88
+    spot_catalogue_inr_per_hour: 27.54
+default_gpu: A100_40GB
+notes:
+  - Historical CM manifests used billed Rs 99.40/h = 84.24 * 1.18.
+  - If PI confirms invoices already include GST in the catalogue figure, set gst_included_in_catalogue: true.

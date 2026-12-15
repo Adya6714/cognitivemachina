@@ -31,13 +31,14 @@ Companion docs: [`FINDINGS_INVENTORY.md`](FINDINGS_INVENTORY.md), [`C4_DIAGNOSIS
 | Config | `configs/C1_160m_1b.yaml` |
 
 ### Budget C0+C1 (JarvisLabs A100 40GB, 2026-12-15)
-| Phase | Hours | Compute @ ₹99.40/h | Storage @ ₹1.30/h/100GB | Total |
+| Phase | Hours | Compute @ ₹99.40/h* | Storage @ ₹1.30/h/100GB | Total |
 |---|---|---|---|---|
 | C0 | 1.0 | ₹99.40 | ₹1.30 | **₹100.70** |
 | C1 | 2.0 | ₹198.80 | ₹2.60 | **₹201.40** |
 | **Sum** | **3.0** | | | **₹302.10** |
 
-**Ceiling ₹300:** estimated total is **₹2.10 over** due to storage. Feasible if: (a) PI accepts ₹302; (b) shrink storage volume / delete immediately after rsync; (c) run C0 MSE-only first (cheaper stop rule) then C1; (d) use spot A100 40GB (~₹74.52/h base → ~₹87.93/h incl GST per public lists) to regain margin. **Do not cut C1 seeds or retune k.**
+\*Default billing mode: catalogue ₹84.24/h × 1.18 GST = ₹99.40/h (`configs/billing.yaml`).  
+**Ceiling revised to ₹320:** dry-run ₹302.10 is within ceiling. **Do not cut C1 seeds or retune k.**
 
 ---
 
@@ -50,10 +51,10 @@ Companion docs: [`FINDINGS_INVENTORY.md`](FINDINGS_INVENTORY.md), [`C4_DIAGNOSIS
 | Depths (L=28) | predeclared relative 0.25/0.50/0.75/1.00 → **k=7,14,21,28** |
 | Seeds | `{0,1,2}` paired |
 | Metrics | geometry, CKA, R², target KL, native-source KL, agreement, draft-accept estimates |
-| Controls | shuffled (optional cells), native source, terminal readout, matched budgets, bf16/fp32 spotcheck |
-| Configs | `configs/CM2_qwen3_reduced.yaml` and `configs/C3_qwen3.yaml` option_1_7b |
+| Controls | **required** shuffled_control cells (k=21,28 seed 0) + native source + terminal readout |
+| Configs | `configs/CM2_qwen3_reduced.yaml` `option_1_7b` (14 cells) |
 | Tokenizer | must pass `verify_tokenizers_identical` before any cell |
-| Cost | ~4.0 h → **₹402.80** (under ₹500) |
+| Cost | ~4.7 h → **≈₹473** (under ₹500; includes shuffled forwards) |
 
 Equal-size Qwen sibling not in reduced study — document as limitation.
 

@@ -1,4 +1,4 @@
-"""Run manifest, git clean-tree guard for GPU runs, config hashing, and JarvisLabs cost accounting."""
+"""Run manifest, git clean-tree guard for GPU runs, config hashing, and configurable JarvisLabs cost accounting."""
 from __future__ import annotations
 
 import hashlib
@@ -10,14 +10,85 @@ from pathlib import Path
 from typing import Any
 
 import torch
+import yaml
 
 from xscale.revisions import get_dataset_spec, get_model_spec
 
-COMPUTE_BASE_INR_PER_HOUR = 84.24
-GST_RATE = 0.18
-COMPUTE_INR_PER_HOUR = round(COMPUTE_BASE_INR_PER_HOUR * (1.0 + GST_RATE), 2)  # Rs 99.40/h incl. GST
-STORAGE_INR_PER_100GB_PER_HOUR = 1.30
-DEFAULT_STORAGE_GB = 100.0
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+_BILLING_PATH = _REPO_ROOT / "configs" / "billing.yaml"
+
+
+def _load_billing() -> dict[str, Any]:
+    raw: dict[str, Any] = {}
+    if _BILLING_PATH.exists():
+        with open(_BILLING_PATH, encoding="utf-8") as fh:
+            loaded = yaml.safe_load(fh) or {}
+            if isinstance(loaded, dict):
+                raw = loaded
+    gpu_key = os.environ.get("CM_GPU", raw.get("default_gpu", "A100_40GB"))
+    gpus = raw.get("gpus") or {}
+    gpu = gpus.get(gpu_key) or {"catalogue_inr_per_hour": 84.24}
+    base = float(
+        os.environ.get(
+            "CM_COMPUTE_BASE_INR_PER_HOUR",
+            gpu.get("catalogue_inr_per_hour", 84.24),
+        )
+    )
+    gst_rate = float(os.environ.get("CM_GST_RATE", raw.get("gst_rate", 0.18)))
+    # 0/false => catalogue exclusive (default); 1/true => catalogue already GST-inclusive
+    env_incl = os.environ.get("CM_GST_INCLUDED_IN_CATALOGUE")
+    if env_incl is None:
+        gst_included = bool(raw.get("gst_included_in_catalogue", False))
+    else:
+        gst_included = env_incl.strip().lower() in {"1", "true", "yes", "y"}
+    storage_per_gb = float(
+        os.environ.get(
+            "CM_STORAGE_INR_PER_GB_PER_HOUR",
+            raw.get("storage_inr_per_gb_per_hour", 0.0130),
+        )
+    )
+    billed = base if gst_included else round(base * (1.0 + gst_rate), 2)
+    return {
+        "provider": raw.get("provider", "JarvisLabs"),
+        "gpu_key": gpu_key,
+        "catalogue_inr_per_hour": base,
+        "gst_rate": gst_rate,
+        "gst_included_in_catalogue": gst_included,
+        "compute_inr_per_hour": billed,
+        "storage_inr_per_gb_per_hour": storage_per_gb,
+        "storage_inr_per_100gb_hour": round(storage_per_gb * 100.0, 4),
+        "default_storage_gb": float(raw.get("default_storage_gb", 100.0)),
+        "spot_catalogue_inr_per_hour": gpu.get("spot_catalogue_inr_per_hour"),
+        "billing_config_path": str(_BILLING_PATH),
+        "checked_date": raw.get("checked_date"),
+        "catalogue_source": raw.get("catalogue_source"),
+    }
+
+
+_BILLING = _load_billing()
+
+COMPUTE_BASE_INR_PER_HOUR = float(_BILLING["catalogue_inr_per_hour"])
+GST_RATE = float(_BILLING["gst_rate"])
+COMPUTE_INR_PER_HOUR = float(_BILLING["compute_inr_per_hour"])
+STORAGE_INR_PER_100GB_PER_HOUR = float(_BILLING["storage_inr_per_100gb_hour"])
+DEFAULT_STORAGE_GB = float(_BILLING["default_storage_gb"])
+
+
+def reload_billing() -> dict[str, Any]:
+    """Reload billing YAML / env overrides (for tests)."""
+    global _BILLING, COMPUTE_BASE_INR_PER_HOUR, GST_RATE, COMPUTE_INR_PER_HOUR
+    global STORAGE_INR_PER_100GB_PER_HOUR, DEFAULT_STORAGE_GB
+    _BILLING = _load_billing()
+    COMPUTE_BASE_INR_PER_HOUR = float(_BILLING["catalogue_inr_per_hour"])
+    GST_RATE = float(_BILLING["gst_rate"])
+    COMPUTE_INR_PER_HOUR = float(_BILLING["compute_inr_per_hour"])
+    STORAGE_INR_PER_100GB_PER_HOUR = float(_BILLING["storage_inr_per_100gb_hour"])
+    DEFAULT_STORAGE_GB = float(_BILLING["default_storage_gb"])
+    return dict(_BILLING)
+
+
+def billing_snapshot() -> dict[str, Any]:
+    return dict(_BILLING)
 
 
 def utc_now_iso() -> str:
@@ -31,23 +102,38 @@ def canonical_config_hash(config_obj: Any) -> str:
 
 def estimate_cost(
     gpu_hours: float,
-    storage_gb: float = DEFAULT_STORAGE_GB,
+    storage_gb: float | None = None,
     wall_hours: float | None = None,
-) -> dict[str, float]:
-    """Estimate JarvisLabs A100 40GB compute (Rs 99.40/h incl. 18% GST) and storage (Rs 1.30/h per 100 GB)."""
+    *,
+    compute_inr_per_hour: float | None = None,
+    storage_inr_per_100gb_hour: float | None = None,
+) -> dict[str, float | str | bool | None]:
+    """Estimate JarvisLabs compute + storage. Rates come from configs/billing.yaml / env."""
+    snap = billing_snapshot()
+    rate = float(compute_inr_per_hour if compute_inr_per_hour is not None else snap["compute_inr_per_hour"])
+    stor_rate = float(
+        storage_inr_per_100gb_hour
+        if storage_inr_per_100gb_hour is not None
+        else snap["storage_inr_per_100gb_hour"]
+    )
+    sg = float(storage_gb if storage_gb is not None else snap["default_storage_gb"])
     billed_storage_hours = gpu_hours if wall_hours is None else wall_hours
-    compute_inr = gpu_hours * COMPUTE_INR_PER_HOUR
-    storage_inr = billed_storage_hours * STORAGE_INR_PER_100GB_PER_HOUR * (storage_gb / 100.0)
+    compute_inr = gpu_hours * rate
+    storage_inr = billed_storage_hours * stor_rate * (sg / 100.0)
     return {
         "gpu_hours": round(gpu_hours, 6),
-        "compute_base_inr_per_hour": COMPUTE_BASE_INR_PER_HOUR,
-        "gst_rate": GST_RATE,
-        "compute_inr_per_hour": COMPUTE_INR_PER_HOUR,
-        "storage_inr_per_100gb_hour": STORAGE_INR_PER_100GB_PER_HOUR,
-        "storage_gb": float(storage_gb),
+        "gpu_key": snap["gpu_key"],
+        "compute_base_inr_per_hour": float(snap["catalogue_inr_per_hour"]),
+        "gst_rate": float(snap["gst_rate"]),
+        "gst_included_in_catalogue": bool(snap["gst_included_in_catalogue"]),
+        "compute_inr_per_hour": rate,
+        "storage_inr_per_100gb_hour": stor_rate,
+        "storage_gb": sg,
         "compute_inr": round(compute_inr, 4),
         "storage_inr": round(storage_inr, 4),
         "total_inr": round(compute_inr + storage_inr, 4),
+        "billing_mode": "catalogue_gst_inclusive" if snap["gst_included_in_catalogue"] else "catalogue_plus_gst",
+        "checked_date": snap.get("checked_date"),
     }
 
 
@@ -143,19 +229,20 @@ def build_manifest(
     wall_seconds: float,
     gpu_seconds: float,
     git_state: dict[str, Any] | None = None,
-    storage_gb: float = DEFAULT_STORAGE_GB,
+    storage_gb: float | None = None,
     cells: list[dict[str, Any]] | None = None,
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     g = git_state or git_info()
     gpu_hours = gpu_seconds / 3600.0
     wall_hours = wall_seconds / 3600.0
-    cost = estimate_cost(gpu_hours=gpu_hours, storage_gb=storage_gb, wall_hours=wall_hours if device == "cuda" else 0.0)
+    sg = float(storage_gb if storage_gb is not None else DEFAULT_STORAGE_GB)
+    cost = estimate_cost(gpu_hours=gpu_hours, storage_gb=sg, wall_hours=wall_hours if device == "cuda" else 0.0)
     gpu_name = None
     if device == "cuda" and torch.cuda.is_available():
         gpu_name = torch.cuda.get_device_name(0)
     manifest: dict[str, Any] = {
-        "schema_version": "1.1",
+        "schema_version": "1.1.1",
         "run_id": run_id,
         "phase": phase,
         "git_commit": g["git_commit"],
@@ -173,9 +260,10 @@ def build_manifest(
         "end_time": end_time_utc,
         "wall_seconds": round(wall_seconds, 3),
         "gpu_seconds": round(gpu_seconds, 3),
-        "estimated_rupees": round(cost["compute_inr"], 4),
-        "estimated_total_rupees": round(cost["total_inr"], 4),
+        "estimated_rupees": round(float(cost["compute_inr"]), 4),
+        "estimated_total_rupees": round(float(cost["total_inr"]), 4),
         "cost_breakdown": cost,
+        "billing": billing_snapshot(),
         "cells": cells or [],
     }
     if extra:

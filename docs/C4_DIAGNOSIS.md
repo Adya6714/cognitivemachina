@@ -74,7 +74,24 @@ Run `option_12` first (seed 0):
 
 ---
 
-## 6. Commands (CPU diagnosis only)
+## 6. Cheapest separating diagnostic (ordered)
+
+Run offline first (`analyze_c4_cached`); escalate only as needed:
+
+| Step | Separates | Cost |
+|---|---|---|
+| 1. Read `klsrc` KL(source‖q) | Head/norm mismatch vs “map never tried to match source” | ₹0 |
+| 2. Compare mse / kl / 600-step | Inadequate optimization vs structural | ₹0 |
+| 3. Identity & equal-size cells | Incompatible geometry / width | ₹0 |
+| 4. CPU temperature calibration on re-extracted logits | Sharpness vs representation | local CPU |
+| 5. Residual RMS mapped vs native (need maps) | Scale / LN mismatch | local CPU or GPU |
+| 6. `native_lowrank` / shuffled (C4 config) | Affine capacity vs spurious fit | GPU when authorised |
+
+**Proceed to a new drafting architecture only if** steps 1–4 show the gap is not merely calibration/underfit **and** a proposal beats native source on on-policy overlap (see SCIENTIFIC_REVIEW_v1.1.md §C).
+
+---
+
+## 7. Commands (CPU diagnosis only)
 
 ```bash
 # Offline gap tables from frozen E1 JSON (no model download required)

@@ -1,37 +1,29 @@
 status: proposed
+# Scientific decision (2026-12-15): select Qwen3-0.6B → Qwen3-1.7B for reduced CM2.
+# Not auto-frozen.
 pending_pi:
-  - CM2
+  - CM2_freeze
 phase: CM2
 description: >
   Reduced second-family study: Qwen3-0.6B -> Qwen3-1.7B with predeclared relative
-  depths (interior + readout), full geometry/functional metrics, shuffled pairing,
-  native-source and target-readout baselines, matched optimizer budgets.
-  Does not freeze scientific specifications. Budget ceiling Rs 500.
+  depths (interior + readout), full geometry/functional metrics, REQUIRED shuffled
+  pairing controls (executable cells, not metadata), native-source and terminal
+  readout baselines, matched optimizer budgets. Budget ceiling Rs 500.
 gate: CM-G2
 requires_identical_tokenizers: true
 device_default: cuda
 dtype_default: bfloat16
-estimated_gpu_hours: 4.0
+budget_ceiling_inr: 500.0
 estimated_storage_gb: 100.0
-# Relative depths on L=28: 0.25, 0.50, 0.75, 1.00
 predeclared_relative_depths: [0.25, 0.50, 0.75, 1.00]
 absolute_depths_L28: [7, 14, 21, 28]
-metrics:
-  geometric_similarity: true
-  linear_cka: true
-  heldout_r2: true
-  target_kl: true
-  native_source_kl: true
-  prediction_agreement: true
-  draft_acceptance_estimates: true
-controls:
-  shuffled_pairing: true
-  native_source_baseline: true
-  target_readout_baseline: true  # k=L terminal stitch
-  matched_optimizer_budgets: true
-  equal_size_control: false  # no equal-size Qwen3 sibling in this reduced study; note limitation
-  numerical_precision_control: bfloat16_vs_float32_spotcheck
-  map_capacity_control: ridge_init_vs_kl_finetune
+metrics_wired_in_run_cell:
+  linear_cka: eval.*.cka / cka_mapped / cka_post_norm
+  heldout_r2: eval.*.r2_heldout / r2_dim_mean
+  target_kl: eval.*.target_kl (= per_seq.stitched.kl mean)
+  native_source_kl: eval.*.native_source_kl
+  prediction_agreement: eval.*.prediction_agreement (= top1)
+  draft_acceptance_estimates: eval.*.draft_accept_estimate (= 1-TV; teacher-forced)
 defaults:
   n_fit: 512
   n_eval: 64
@@ -41,21 +33,67 @@ defaults:
   batch_size: 8
   obj: kl
   method: stitch
-matrix:
-  pairs:
-    - src: S:qwen3-0.6b
-      tgt: qwen3-1.7b
-      depths: [7, 14, 21, 28]
-  seeds: [0, 1, 2]
-# Optional negative-control cells (same seeds, shuffled method) — PI may defer to save budget
-shuffled_optional:
-  estimated_extra_gpu_hours: 1.0
-  methods: [shuffled_control]
-  depths: [21, 28]
-  seeds: [0]
+options:
+  option_1_7b:
+    label: >
+      SELECTED: Qwen3-0.6B→1.7B stitch at k=7,14,21,28 × seeds 0..2 (12 cells)
+      + required shuffled_control at k=21,28 × seed 0 (2 cells) = 14 cells
+    status: proposed_selected
+    estimated_gpu_hours: 4.7
+    estimated_storage_gb: 100.0
+    budget_ceiling_inr: 500.0
+    matrix:
+      methods: [stitch]
+      pairs:
+        - src: S:qwen3-0.6b
+          tgt: qwen3-1.7b
+          depths: [7, 14, 21, 28]
+      seeds: [0, 1, 2]
+    required_controls:
+      matrix:
+        methods: [shuffled_control]
+        pairs:
+          - src: S:qwen3-0.6b
+            tgt: qwen3-1.7b
+            depths: [21, 28]
+        seeds: [0]
+  option_1_7b_shuffled_all_seeds:
+    label: >
+      Expanded controls: stitch 12 cells + shuffled_control at k=21,28 × seeds 0..2 (6)
+      = 18 cells [PENDING if budget allows]
+    status: proposed
+    estimated_gpu_hours: 6.0
+    estimated_storage_gb: 100.0
+    budget_ceiling_inr: 500.0
+    matrix:
+      methods: [stitch]
+      pairs:
+        - src: S:qwen3-0.6b
+          tgt: qwen3-1.7b
+          depths: [7, 14, 21, 28]
+      seeds: [0, 1, 2]
+    required_controls:
+      matrix:
+        methods: [shuffled_control]
+        pairs:
+          - src: S:qwen3-0.6b
+            tgt: qwen3-1.7b
+            depths: [21, 28]
+        seeds: [0, 1, 2]
+dissociation_analysis:
+  module: xscale.dissociation
+  rule: >
+    Predeclared depths only. Primary test: seed-level disagreement between
+    argmin_k KL (functional) and argmax_k CKA (geometric). Do NOT select the
+    best depth on eval and then claim an unbiased D_k at that depth.
+  uncertainty_units:
+    - fit_run (seed-level t / sign votes)
+    - evaluation_sequence (bootstrap within seed)
+    - model_family (N=1 until a second family completes; seeds ≠ families)
 notes:
   - Verify tokenizer identity via verify_tokenizers_identical before any cell.
   - Pinned revisions in configs/revisions.yaml (qwen3-0.6b, qwen3-1.7b).
-  - Prefer instruct-matched pair or base-matched pair consistently; do not mix.
-  - Do not retune depths from observed eval results.
-  - Evaluate whether geometric and functional optima differ (paired seeds; sequence + fit-run CIs).
+  - Prefer instruct-matched pair consistently; do not mix base/instruct.
+  - Terminal depth k=28 is the target readout baseline; native source KL is always logged.
+  - Equal-size Qwen sibling absent — documented limitation.
+  - Fitting seeds are NOT independent model replications.

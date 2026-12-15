@@ -262,7 +262,7 @@ def analyze_run(run_dir: str | Path, out_dir: str | Path | None = None) -> dict[
                 }
             )
 
-        # Dissociation summary on Pile if >=2 depths
+        # Dissociation summary on Pile if >=2 depths (pooled display + seed-level formal test)
         dissoc = {}
         pile_rows = [r for r in rows if "pile" in r["eval"] and "stitched_kl" in r["eval"]["pile"]]
         if len(pile_rows) >= 2:
@@ -274,12 +274,36 @@ def analyze_run(run_dir: str | Path, out_dir: str | Path | None = None) -> dict[
             peak_cka_k = ks_p[int(np.argmax(ckas))]
             peak_r2_k = ks_p[int(np.argmax(r2s))]
             rho_cka = float(stats.spearmanr(ckas, [-x for x in kls]).statistic) if len(pile_rows) >= 3 else None
+            # Formal seed-level test (depths as observed in this curve; treat as predeclared for the run)
+            from xscale.dissociation import seed_level_dissociation
+
+            per_seed_rows = []
+            for seed in sorted({s for r in pile_rows for s in r["seeds"]}):
+                cka_s, r2_s, kl_s = [], [], []
+                ok = True
+                for k in ks_p:
+                    cell = by_k[k].get(seed)
+                    if cell is None:
+                        ok = False
+                        break
+                    ev = cell["eval"]["pile"]
+                    cka_s.append(float(ev.get("cka") or 0.0))
+                    r2_s.append(float(ev.get("r2_heldout") or 0.0))
+                    kl_s.append(float(np.mean(ev["per_seq"]["stitched"]["kl"])))
+                if ok:
+                    per_seed_rows.append({"seed": seed, "depths": ks_p, "cka": cka_s, "r2": r2_s, "kl": kl_s})
+            seed_test = seed_level_dissociation(per_seed_rows, predeclared_depths=ks_p)
             dissoc = {
                 "best_function_k": best_kl_k,
                 "peak_cka_k": peak_cka_k,
                 "peak_r2_k": peak_r2_k,
-                "dissociated_peak": best_kl_k < peak_cka_k,
+                "dissociated_peak": best_kl_k != peak_cka_k,
                 "spearman_cka_vs_neg_kl": None if rho_cka is None or np.isnan(rho_cka) else rho_cka,
+                "seed_level_test": seed_test,
+                "warning": (
+                    "Do not select best depth on evaluation and then claim an unbiased effect "
+                    "at that depth. Fitting seeds ≠ independent model replication."
+                ),
             }
 
         curves[curve_key] = {

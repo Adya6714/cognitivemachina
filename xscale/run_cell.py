@@ -405,6 +405,14 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
         cka_post_norm = linear_cka(X_all[sub], YN_all[sub])
         cka_mapped_post_norm = linear_cka(P_all[sub], YN_all[sub])
 
+        def _mean_per(tag: str, metric: str) -> float | None:
+            vals = per.get(tag, {}).get(metric)
+            if not vals:
+                return None
+            return float(sum(vals) / len(vals))
+
+        # draft_accept_estimate := mean(1 - TV(p_T, q)) on held-out tokens (teacher-forced)
+        # prediction_agreement := mean top-1 argmax agreement with target
         result["eval"][name] = {
             "per_seq": {k2: v for k2, v in per.items() if v},
             "r2_heldout": r2_heldout,
@@ -413,6 +421,11 @@ def run_cell(a: argparse.Namespace) -> dict[str, Any]:
             "cka_mapped": cka_mapped,
             "cka_post_norm": cka_post_norm,
             "cka_mapped_post_norm": cka_mapped_post_norm,
+            "target_kl": _mean_per("stitched", "kl"),
+            "native_source_kl": _mean_per("source", "kl"),
+            "draft_accept_estimate": _mean_per("stitched", "acc"),
+            "prediction_agreement": _mean_per("stitched", "top1"),
+            "native_draft_accept_estimate": _mean_per("source", "acc"),
             "eval_hash": seq_hash(ev),
         }
 

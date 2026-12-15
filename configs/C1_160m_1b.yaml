@@ -11,6 +11,8 @@ prospective_hypothesis: >
   analogous to D18 on the 410m target. Report whichever way it falls (Gate CM-G1).
 device_default: cuda
 dtype_default: float32
+budget_ceiling_inr: 210.0
+combined_c0_c1_ceiling_inr: 320.0
 estimated_gpu_hours: 2.0
 estimated_storage_gb: 100.0
 defaults:

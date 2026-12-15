@@ -1,12 +1,16 @@
 status: proposed
+# Scientific decision 2026-12-15: select option_1_7b. Prefer configs/CM2_qwen3_reduced.yaml
+# which adds required shuffled_control cells. C6/C7 deferred. Not auto-frozen.
 pending_pi:
-  - CM2
+  - CM2_freeze
 phase: C3
-description: "C3 second family (Qwen3): Qwen3-0.6B -> Qwen3-1.7B or Qwen3-4B (shared tokenizer), 4 depths, 3 seeds. Supports both CM2 options (PENDING-PI)."
+description: "C3 second family (Qwen3). Selected target: Qwen3-1.7B. Prefer CM2_qwen3_reduced.yaml for executable shuffled controls."
 gate: CM-G2
 requires_identical_tokenizers: true
 device_default: cuda
 dtype_default: bfloat16
+budget_ceiling_inr: 500.0
+recommended_option: option_1_7b
 defaults:
   n_fit: 512
   n_eval: 64
@@ -18,8 +22,8 @@ defaults:
   method: stitch
 options:
   option_1_7b:
-    label: "CM2 option A: Qwen3-0.6B -> Qwen3-1.7B (L=28; k=7,14,21,28; 12 cells) [PENDING-PI]"
-    status: proposed
+    label: "SELECTED: Qwen3-0.6B -> Qwen3-1.7B (L=28; k=7,14,21,28; 12 stitch cells). Use CM2_qwen3_reduced for shuffled controls."
+    status: proposed_selected
     estimated_gpu_hours: 4.0
     estimated_storage_gb: 100.0
     matrix:
@@ -29,8 +33,8 @@ options:
           depths: [7, 14, 21, 28]
       seeds: [0, 1, 2]
   option_4b:
-    label: "CM2 option B: Qwen3-0.6B -> Qwen3-4B (L=36; k=9,18,27,36; 12 cells) [PENDING-PI]"
-    status: proposed
+    label: "DEFERRED: Qwen3-0.6B -> Qwen3-4B (L=36; k=9,18,27,36; 12 cells)"
+    status: deferred
     estimated_gpu_hours: 5.0
     estimated_storage_gb: 100.0
     matrix:
