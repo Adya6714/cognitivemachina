@@ -1,0 +1,62 @@
+# Mac-side JarvisLabs orchestration for CM2 (Qwen3-0.6B→1.7B) only.
+# status: operational proposed — does not freeze science; does not auto-start GPUs.
+# Reuses hardened recovery/billing from C0+C1 ops stack. Does NOT auto-start after C1.
+
+project: cognitivemachina
+phase: CM2
+git_branch: prep/v1.1
+required_commit: null
+campaign_config: configs/CM2_qwen3_reduced.yaml
+campaign_option: option_1_7b
+requires_c0_c1: false   # scientific independence; ops may still wait for PI after C1
+do_not_auto_start_after_c1: true
+
+instance:
+  machine_id: null
+  expected_name_prefix: "cm-"
+  gpu_sku: A100
+  refuse_unrelated_instance: true
+  refuse_cr_names: ["rc-e4", "rc-s5"]
+  allow_reuse_cr_instance: false
+  require_gpu_match_before_resume: false
+
+remote:
+  repo_root: /tmp/cognitivemachina_cm2
+  use_isolated_uv_venv: true
+  min_free_disk_gb: 25
+  prefer_git_bundle: true
+  predownload_models_on_bootstrap: false
+  predownload_models: ["qwen3-0.6b", "qwen3-1.7b"]
+  # Approximate download sizes (GB) for operator planning — not auto-downloaded by dry-run
+  model_download_gb_approx:
+    qwen3-0.6b: 1.2
+    qwen3-1.7b: 3.4
+
+ops:
+  ledger_dir: runs/_ops/cm2
+  combined_budget_ceiling_inr: 500.0
+  planning_compute_inr_per_hour: 99.40
+  catalogue_compute_inr_per_hour: 84.24
+  gst_rate: 0.18
+  storage_inr_per_gb_per_hour: 0.0130
+  planned_storage_gb: 100
+  actual_storage_gb: null
+  deadline_utc: null
+  max_wall_hours: 6.0
+  ops_overhead_hours: 0.25   # all-inclusive must stay ≤ ₹500 @ ₹99.40/h + 100GB storage
+  estimated_seconds_per_cell: 1200
+  pause_instance_after_verified_pull: true
+  require_tokenizer_verify_before_cells: true
+
+phases:
+  CM2:
+    config: configs/CM2_qwen3_reduced.yaml
+    option: option_1_7b
+    run_id: cm2_qwen3_0p6_1p7_v1_1
+    estimated_gpu_hours: 4.7
+    dtype: bfloat16
+
+preflight:
+  a100_40gb_required: true
+  dtype: bfloat16
+  module: xscale.cm2_preflight

@@ -1,8 +1,13 @@
 status: proposed
 # Scientific decision (2026-12-15): select Qwen3-0.6B → Qwen3-1.7B for reduced CM2.
-# Not auto-frozen.
+# Not auto-frozen. Freeze pack: prereg/CM2_FREEZE_PACK_proposed.md
+# Ops: configs/jl_cm2.yaml — does NOT auto-start after C1.
 pending_pi:
   - CM2_freeze
+chat_template_in_fit_eval: false
+input_alignment: raw_pile_wiki_windows_shared_prefix_token
+independent_selection_and_evaluation: true
+no_posthoc_best_depth: true
 phase: CM2
 description: >
   Reduced second-family study: Qwen3-0.6B -> Qwen3-1.7B with predeclared relative
