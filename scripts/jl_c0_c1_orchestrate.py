@@ -21,6 +21,7 @@ import os
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -49,11 +50,81 @@ from xscale.ops_ledger import (  # noqa: E402
     utc_now_iso,
     would_exceed,
 )
+from xscale.orch_recovery import (  # noqa: E402
+    FAILURE_BOOTSTRAP,
+    FAILURE_COMPUTE,
+    FAILURE_MISSING_OUTPUTS,
+    FAILURE_PARITY,
+    FAILURE_TRANSFER,
+    FAILURE_VERIFICATION,
+    OrchestrationError,
+    format_billing_alert,
+    is_ephemeral_remote_root,
+    manual_recovery_commands,
+    should_auto_pause,
+)
 
 # Injectable hooks for unit tests (no real jl / SSH)
 _JL_LIST: Callable[[], list[dict[str, Any]]] | None = None
 _JL_RUN: Callable[..., subprocess.CompletedProcess[str]] | None = None
 _SLEEP: Callable[[float], None] | None = None
+_TIME: Callable[[], float] | None = None
+
+
+def _now() -> float:
+    return _TIME() if _TIME is not None else time.time()
+
+
+class BillingClock:
+    """Accumulate *actual* wall-clock GPU session time into the ledger.
+
+    Does not substitute estimated phase durations. Failed attempts and overhead
+    between resume and pause are included when flushed.
+    """
+
+    def __init__(self) -> None:
+        self.started_at: float | None = None
+        self.last_flush_at: float | None = None
+        self.total_flushed_s: float = 0.0
+
+    def start(self) -> None:
+        now = _now()
+        self.started_at = now
+        self.last_flush_at = now
+
+    def flush(
+        self,
+        ledger: dict[str, Any],
+        ledger_path: Path | None,
+        *,
+        reason: str,
+    ) -> float:
+        if self.last_flush_at is None:
+            return 0.0
+        now = _now()
+        delta = max(0.0, now - self.last_flush_at)
+        self.last_flush_at = now
+        if delta <= 0.0:
+            return 0.0
+        add_usage(ledger, gpu_seconds=delta)
+        self.total_flushed_s += delta
+        ledger["billing_session"] = {
+            "started_at_epoch": self.started_at,
+            "last_flush_epoch": now,
+            "total_flushed_seconds": self.total_flushed_s,
+            "last_flush_reason": reason,
+            "note": "actual elapsed wall time while GPU session open; not phase estimates",
+        }
+        append_event(
+            ledger,
+            "billing_flush",
+            reason=reason,
+            delta_seconds=round(delta, 3),
+            total_flushed_seconds=round(self.total_flushed_s, 3),
+        )
+        if ledger_path is not None:
+            save_ledger(ledger, ledger_path)
+        return delta
 
 
 def load_ops_config(path: Path) -> dict[str, Any]:
@@ -417,11 +488,8 @@ def push_git_bundle(machine_id: int, *, dry_run: bool) -> Path | None:
     return bundle
 
 
-def pull_and_verify(cfg: dict[str, Any], machine_id: int, run_id: str, *, dry_run: bool) -> None:
-    remote_repo = cfg["remote"]["repo_root"]
-    if dry_run:
-        print(f"[dry-run] would pull runs/{run_id} from instance {machine_id} and verify SHA256")
-        return
+def _ssh_target(machine_id: int) -> tuple[str, str]:
+    """Return (user@host, port) from jl ssh --print-command."""
     cp = run_cmd(["jl", "ssh", str(machine_id), "--print-command"], dry_run=False)
     ssh_cmd = (cp.stdout or "").strip()
     parts = shlex.split(ssh_cmd)
@@ -433,15 +501,202 @@ def pull_and_verify(cfg: dict[str, Any], machine_id: int, run_id: str, *, dry_ru
         if "@" in p:
             target = p
     if not target:
-        raise RuntimeError(f"Could not parse SSH target from: {ssh_cmd}")
-    env = os.environ.copy()
-    env["SSH_PORT"] = port
-    subprocess.run(
-        ["bash", str(ROOT / "scripts" / "pull_runs.sh"), target, run_id, remote_repo, "runs"],
-        check=True,
-        cwd=str(ROOT),
-        env=env,
+        raise OrchestrationError(
+            FAILURE_TRANSFER,
+            f"Could not parse SSH target from: {ssh_cmd}",
+            machine_id=machine_id,
+        )
+    return target, port
+
+
+def pull_run(
+    cfg: dict[str, Any],
+    machine_id: int,
+    run_id: str,
+    *,
+    dry_run: bool,
+    phase: str | None = None,
+) -> None:
+    """Pull remote runs/<run_id>/ only. Raises TRANSFER_FAILURE on rsync/SSH errors."""
+    remote_repo = cfg["remote"]["repo_root"]
+    if dry_run:
+        print(f"[dry-run] would pull runs/{run_id} from instance {machine_id}")
+        return
+    try:
+        target, port = _ssh_target(machine_id)
+        env = os.environ.copy()
+        env["SSH_PORT"] = port
+        # pull_runs.sh also verifies; catch and reclassify below if needed
+        subprocess.run(
+            ["bash", str(ROOT / "scripts" / "pull_runs.sh"), target, run_id, remote_repo, "runs"],
+            check=True,
+            cwd=str(ROOT),
+            env=env,
+        )
+    except OrchestrationError:
+        raise
+    except Exception as exc:
+        raise OrchestrationError(
+            FAILURE_TRANSFER,
+            f"Scientific transfer failed for {run_id}: {exc}",
+            phase=phase,
+            run_id=run_id,
+            machine_id=machine_id,
+            remote_repo=remote_repo,
+            detail={"error": repr(exc)},
+        ) from exc
+
+
+def verify_local_run(run_id: str, *, phase: str | None = None, machine_id: int | None = None, remote_repo: str | None = None) -> None:
+    """Verify local SHA256SUMS. Raises VERIFICATION_FAILURE on mismatch/missing sums."""
+    from scripts.verify_run import verify_checksums
+
+    run_dir = ROOT / "runs" / run_id
+    if not run_dir.exists():
+        raise OrchestrationError(
+            FAILURE_MISSING_OUTPUTS,
+            f"Local run dir missing after transfer: {run_dir}",
+            phase=phase,
+            run_id=run_id,
+            machine_id=machine_id,
+            remote_repo=remote_repo,
+        )
+    ok, errors = verify_checksums(run_dir)
+    if not ok:
+        raise OrchestrationError(
+            FAILURE_VERIFICATION,
+            f"Checksum verification failed for {run_id}: {'; '.join(errors)}",
+            phase=phase,
+            run_id=run_id,
+            machine_id=machine_id,
+            remote_repo=remote_repo,
+            detail={"errors": errors},
+        )
+
+
+def pull_and_verify(cfg: dict[str, Any], machine_id: int, run_id: str, *, dry_run: bool, phase: str | None = None) -> None:
+    """Pull then verify as separate steps with distinct failure kinds."""
+    remote_repo = cfg["remote"]["repo_root"]
+    if dry_run:
+        print(f"[dry-run] would pull+verify runs/{run_id} from instance {machine_id}")
+        return
+    # Split pull_runs.sh (which verifies) into pull via rsync-only then verify, when possible.
+    # pull_runs.sh verifies; if it fails, classify by whether local tree appeared.
+    try:
+        pull_run(cfg, machine_id, run_id, dry_run=False, phase=phase)
+    except OrchestrationError as exc:
+        # If pull_runs failed during verify stage, local files may exist — reclassify
+        run_dir = ROOT / "runs" / run_id
+        if run_dir.exists() and (run_dir / "SHA256SUMS").exists():
+            try:
+                verify_local_run(run_id, phase=phase, machine_id=machine_id, remote_repo=remote_repo)
+            except OrchestrationError:
+                raise
+            # verify passed somehow after pull_runs error — treat as transfer noise
+            return
+        if run_dir.exists() and any(run_dir.iterdir()):
+            # Partial pull — verification path
+            raise OrchestrationError(
+                FAILURE_VERIFICATION,
+                f"Transfer/verify pipeline failed with partial local tree for {run_id}: {exc}",
+                phase=phase,
+                run_id=run_id,
+                machine_id=machine_id,
+                remote_repo=remote_repo,
+                detail=exc.detail,
+            ) from exc
+        raise
+    verify_local_run(run_id, phase=phase, machine_id=machine_id, remote_repo=remote_repo)
+
+
+def emit_preserve_alert(
+    err: OrchestrationError,
+    ledger: dict[str, Any],
+    ledger_path: Path | None,
+) -> None:
+    """Print prominent billing alert + recovery commands; keep deadline; do not pause."""
+    remote = err.remote_repo or "/tmp/cognitivemachina_c0c1"
+    mid = int(err.machine_id or (ledger.get("instance") or {}).get("machine_id") or 0)
+    run_id = err.run_id or "UNKNOWN"
+    spent = (ledger.get("spent") or {}).get("total_inr_conservative")
+    alert = format_billing_alert(
+        machine_id=mid,
+        kind=err.kind,
+        deadline_utc=ledger.get("deadline_utc"),
+        spent_total_inr=float(spent) if spent is not None else None,
+        remote_repo=remote,
+        run_id=run_id,
     )
+    print(alert)
+    cmds = manual_recovery_commands(
+        machine_id=mid, run_id=run_id, remote_repo=remote, kind=err.kind
+    )
+    print("MANUAL RECOVERY COMMANDS (exact):")
+    for line in cmds:
+        print(line)
+    append_event(
+        ledger,
+        "preserve_outputs_no_auto_pause",
+        failure_kind=err.kind,
+        machine_id=mid,
+        run_id=run_id,
+        deadline_utc=ledger.get("deadline_utc"),
+        ephemeral=is_ephemeral_remote_root(remote),
+        recovery_commands=cmds,
+    )
+    if ledger_path is not None:
+        save_ledger(ledger, ledger_path)
+    collect_diagnostics(
+        ledger,
+        ledger_path,
+        f"NO_AUTO_PAUSE_{err.kind.upper()}",
+        {"error": str(err), "detail": err.detail, "recovery_commands": cmds},
+    )
+
+
+def handle_orchestration_failure(
+    err: OrchestrationError | Exception,
+    *,
+    ledger: dict[str, Any],
+    ledger_path: Path | None,
+    machine_id: int,
+    gpu_running: bool,
+    clock: BillingClock | None,
+    dry_run: bool,
+) -> int:
+    """Classify, flush actual billing, pause only when safe."""
+    if clock is not None and gpu_running and not dry_run:
+        clock.flush(ledger, ledger_path, reason="failure_flush")
+
+    if isinstance(err, OrchestrationError):
+        kind = err.kind
+        collect_diagnostics(
+            ledger,
+            ledger_path,
+            kind.upper(),
+            {"message": str(err), "phase": err.phase, "run_id": err.run_id, "detail": err.detail},
+        )
+        if not should_auto_pause(kind):
+            emit_preserve_alert(err, ledger, ledger_path)
+            print(
+                f"REFUSING auto-pause ({kind}): remote outputs under ephemeral storage. "
+                "Deadline PRESERVED. GPU remains RUNNING until operator recovers."
+            )
+            return 10 if kind == FAILURE_TRANSFER else 11
+        # Safe to pause (compute/bootstrap/missing/parity)
+        if gpu_running and not dry_run:
+            safe_pause(machine_id, dry_run=False, ledger=ledger, ledger_path=ledger_path)
+        return {
+            FAILURE_COMPUTE: 7,
+            FAILURE_MISSING_OUTPUTS: 8,
+            FAILURE_BOOTSTRAP: 9,
+            FAILURE_PARITY: 6,
+        }.get(kind, 1)
+
+    collect_diagnostics(ledger, ledger_path, "UNCLASSIFIED_FAILURE", {"error": repr(err)})
+    if gpu_running and not dry_run:
+        safe_pause(machine_id, dry_run=False, ledger=ledger, ledger_path=ledger_path)
+    return 1
 
 
 def collect_diagnostics(ledger: dict[str, Any], ledger_path: Path | None, reason: str, detail: dict[str, Any]) -> Path | None:
@@ -613,7 +868,7 @@ def cmd_execute(
     commit = cfg.get("required_commit") or g["git_commit"]
     ops = cfg.get("ops") or {}
 
-    # Working copy of ledger for projections; persist only when live
+    # Working copy; persist only when live. Prior spend + deadline survive interrupted resume.
     work = json.loads(json.dumps(ledger))
     work["git_commit"] = commit
     work["budget_ceiling_inr"] = float(ops.get("combined_budget_ceiling_inr", 350.0))
@@ -623,13 +878,16 @@ def cmd_execute(
     work["storage_gb"] = storage_gb
 
     persist = ledger_path if not dry_run else None
+    prior_deadline = work.get("deadline_utc")
     if not dry_run:
+        # ensure_deadline never resets an existing deadline (interrupted resume safe)
         ensure_deadline(work, max_wall_hours=float(ops.get("max_wall_hours", 4.0)))
+        if prior_deadline:
+            append_event(work, "deadline_preserved_on_resume", deadline_utc=prior_deadline)
         save_ledger(work, ledger_path)  # type: ignore[arg-type]
     else:
         print("[dry-run] skipping ensure_deadline and ledger persistence")
 
-    # Precheck with ALL-INCLUSIVE remaining projection + prior spend
     rem_s = projected_remaining_seconds(cfg, work)
     proj = would_exceed(work, projected_gpu_seconds=rem_s, mode="conservative")
     if proj["would_exceed_budget"] or proj["would_exceed_deadline"]:
@@ -646,11 +904,18 @@ def cmd_execute(
     gpu = str(icfg.get("gpu_sku") or "A100")
     live_id = old_id
     gpu_running = False
+    clock = BillingClock()
+    remote_repo = str(cfg["remote"]["repo_root"])
 
     try:
         live_id, inst = resume_and_bind(cfg, work, persist, old_id=old_id, gpu=gpu, dry_run=dry_run)
         gpu_running = not dry_run
-        # Re-evaluate budget after actual storage known
+        if gpu_running:
+            clock.start()
+            work["gpu_session_open"] = True
+            if persist:
+                save_ledger(work, persist)
+
         if inst.get("storage_gb") is not None:
             work["storage_gb"] = float(inst["storage_gb"])
             if persist is not None:
@@ -663,56 +928,92 @@ def cmd_execute(
                 "storage_gb": work["storage_gb"],
             })
             print("ERROR: after resolving actual storage, remaining work exceeds ceiling")
+            clock.flush(work, persist, reason="post_resume_exceed")
             if gpu_running:
                 safe_pause(live_id, dry_run=False, ledger=work, ledger_path=persist)
+                gpu_running = False
             return 3
 
-        # Deploy
+        # Deploy (bootstrap failure → auto-pause OK; no science outputs yet)
         try:
             if use_bundle and not dry_run:
                 push_git_bundle(live_id, dry_run=False)
             ssh_run(live_id, remote_bootstrap_script(cfg, commit, use_bundle=use_bundle), dry_run=dry_run)
+            clock.flush(work, persist, reason="bootstrap_ok")
+        except OrchestrationError as exc:
+            return handle_orchestration_failure(
+                exc, ledger=work, ledger_path=persist, machine_id=live_id,
+                gpu_running=gpu_running, clock=clock, dry_run=dry_run,
+            )
         except Exception as exc:
-            collect_diagnostics(work, persist, "BOOTSTRAP_FAILED", {"error": repr(exc), "machine_id": live_id})
-            if gpu_running:
-                safe_pause(live_id, dry_run=False, ledger=work, ledger_path=persist)
-            raise
+            return handle_orchestration_failure(
+                OrchestrationError(
+                    FAILURE_BOOTSTRAP, f"Bootstrap failed: {exc}",
+                    machine_id=live_id, remote_repo=remote_repo, detail={"error": repr(exc)},
+                ),
+                ledger=work, ledger_path=persist, machine_id=live_id,
+                gpu_running=gpu_running, clock=clock, dry_run=dry_run,
+            )
 
-        # C0 — gate from downloaded results, not stale ledger alone
+        # ---- C0 ----
         artifact_pass = read_local_c0_pass(cfg)
         if not artifact_pass:
             c0_h = float(cfg["phases"]["C0"]["estimated_gpu_hours"])
-            # Per-phase + slice of overhead for this segment
+            # Projection uses estimates for *planning* only; ledger charges actual elapsed via clock
             cell_proj_s = c0_h * 3600.0 + float(ops.get("ops_overhead_hours", 0.35)) * 3600.0 * 0.25
             proj = would_exceed(work, projected_gpu_seconds=cell_proj_s)
             if proj["would_exceed_budget"] or proj["would_exceed_deadline"]:
                 collect_diagnostics(work, persist, "C0_EXCEED", proj)
+                clock.flush(work, persist, reason="c0_budget_refuse")
                 if gpu_running:
                     safe_pause(live_id, dry_run=False, ledger=work, ledger_path=persist)
+                    gpu_running = False
                 return 5
+            c0_run = cfg["phases"]["C0"]["run_id"]
             try:
-                ssh_run(live_id, build_remote_phase_cmd(cfg, "C0", commit), dry_run=dry_run)
-                pull_and_verify(cfg, live_id, cfg["phases"]["C0"]["run_id"], dry_run=dry_run)
-            except Exception as exc:
-                collect_diagnostics(work, persist, "C0_FAILED", {"error": repr(exc), "machine_id": live_id})
-                if gpu_running:
-                    safe_pause(live_id, dry_run=False, ledger=work, ledger_path=persist)
-                raise
+                try:
+                    ssh_run(live_id, build_remote_phase_cmd(cfg, "C0", commit), dry_run=dry_run)
+                except Exception as exc:
+                    raise OrchestrationError(
+                        FAILURE_COMPUTE,
+                        f"C0 remote compute failed: {exc}",
+                        phase="C0",
+                        run_id=c0_run,
+                        machine_id=live_id,
+                        remote_repo=remote_repo,
+                        detail={"error": repr(exc)},
+                    ) from exc
+                clock.flush(work, persist, reason="c0_compute_done")
+                pull_and_verify(cfg, live_id, c0_run, dry_run=dry_run, phase="C0")
+                clock.flush(work, persist, reason="c0_pull_verify_ok")
+            except OrchestrationError as exc:
+                return handle_orchestration_failure(
+                    exc, ledger=work, ledger_path=persist, machine_id=live_id,
+                    gpu_running=gpu_running, clock=clock, dry_run=dry_run,
+                )
+
             if not dry_run:
-                status = read_c0_parity_status(ROOT / "runs" / cfg["phases"]["C0"]["run_id"])
+                status = read_c0_parity_status(ROOT / "runs" / c0_run)
                 work["c0_status"] = status or "UNKNOWN"
-                add_usage(work, gpu_seconds=c0_h * 3600.0)
                 append_event(work, "c0_finished", status=work["c0_status"], source="downloaded_parity_report")
                 if persist:
                     save_ledger(work, persist)
                 if work["c0_status"] != "PASS":
-                    collect_diagnostics(work, persist, "C0_NOT_PASS", {"status": work["c0_status"]})
-                    safe_pause(live_id, dry_run=False, ledger=work, ledger_path=persist)
-                    print("REFUSE C1: C0 parity did not PASS on downloaded artifacts")
-                    return 6
-                (ledger_path.parent / "C0_PASS").write_text(  # type: ignore[union-attr]
-                    utc_now_iso() + "\n", encoding="utf-8"
-                )
+                    # Parity fail after successful local preservation → pause OK
+                    return handle_orchestration_failure(
+                        OrchestrationError(
+                            FAILURE_PARITY,
+                            f"C0 parity status={work['c0_status']}",
+                            phase="C0",
+                            run_id=c0_run,
+                            machine_id=live_id,
+                            remote_repo=remote_repo,
+                        ),
+                        ledger=work, ledger_path=persist, machine_id=live_id,
+                        gpu_running=gpu_running, clock=clock, dry_run=dry_run,
+                    )
+                if ledger_path is not None:
+                    (ledger_path.parent / "C0_PASS").write_text(utc_now_iso() + "\n", encoding="utf-8")
             else:
                 print("[dry-run] C0 would be gated on pulled parity_report.json")
         else:
@@ -721,59 +1022,88 @@ def cmd_execute(
             if persist:
                 save_ledger(work, persist)
 
-        # C1 gate — require artifact PASS
+        # C1 gate — downloaded artifact only
         if ops.get("require_c0_pass_before_c1", True) and not dry_run:
             if read_c0_parity_status(ROOT / "runs" / cfg["phases"]["C0"]["run_id"]) != "PASS":
-                print("REFUSE C1: downloaded C0 parity_report is not PASS")
-                if gpu_running:
-                    safe_pause(live_id, dry_run=False, ledger=work, ledger_path=persist)
-                return 6
+                return handle_orchestration_failure(
+                    OrchestrationError(
+                        FAILURE_PARITY,
+                        "Downloaded C0 parity_report is not PASS",
+                        phase="C0",
+                        run_id=cfg["phases"]["C0"]["run_id"],
+                        machine_id=live_id,
+                        remote_repo=remote_repo,
+                    ),
+                    ledger=work, ledger_path=persist, machine_id=live_id,
+                    gpu_running=gpu_running, clock=clock, dry_run=dry_run,
+                )
 
         c1_h = float(cfg["phases"]["C1"]["estimated_gpu_hours"])
         cell_proj_s = c1_h * 3600.0 + float(ops.get("ops_overhead_hours", 0.35)) * 3600.0 * 0.25
         proj = would_exceed(work, projected_gpu_seconds=cell_proj_s)
         if proj["would_exceed_budget"] or proj["would_exceed_deadline"]:
             collect_diagnostics(work, persist, "C1_EXCEED", proj)
+            clock.flush(work, persist, reason="c1_budget_refuse")
             if gpu_running:
                 safe_pause(live_id, dry_run=False, ledger=work, ledger_path=persist)
+                gpu_running = False
             print("REFUSE C1 launch: would exceed remaining budget/deadline")
             return 5
 
+        c1_run = cfg["phases"]["C1"]["run_id"]
         try:
-            ssh_run(live_id, build_remote_phase_cmd(cfg, "C1", commit), dry_run=dry_run)
-            pull_and_verify(cfg, live_id, cfg["phases"]["C1"]["run_id"], dry_run=dry_run)
+            try:
+                ssh_run(live_id, build_remote_phase_cmd(cfg, "C1", commit), dry_run=dry_run)
+            except Exception as exc:
+                raise OrchestrationError(
+                    FAILURE_COMPUTE,
+                    f"C1 remote compute failed: {exc}",
+                    phase="C1",
+                    run_id=c1_run,
+                    machine_id=live_id,
+                    remote_repo=remote_repo,
+                    detail={"error": repr(exc)},
+                ) from exc
+            clock.flush(work, persist, reason="c1_compute_done")
+            pull_and_verify(cfg, live_id, c1_run, dry_run=dry_run, phase="C1")
+            clock.flush(work, persist, reason="c1_pull_verify_ok")
             if not dry_run:
-                add_usage(work, gpu_seconds=c1_h * 3600.0)
-                # Charge remaining overhead for collection/pause
-                add_usage(work, gpu_seconds=float(ops.get("ops_overhead_hours", 0.35)) * 3600.0 * 0.5)
                 work["c1_status"] = "COMPLETE"
                 append_event(work, "c1_finished")
                 if persist:
                     save_ledger(work, persist)
-        except Exception as exc:
-            collect_diagnostics(work, persist, "C1_FAILED", {"error": repr(exc), "machine_id": live_id})
-            if gpu_running:
-                safe_pause(live_id, dry_run=False, ledger=work, ledger_path=persist)
-            raise
+        except OrchestrationError as exc:
+            return handle_orchestration_failure(
+                exc, ledger=work, ledger_path=persist, machine_id=live_id,
+                gpu_running=gpu_running, clock=clock, dry_run=dry_run,
+            )
 
         if ops.get("pause_instance_after_verified_pull", True):
+            clock.flush(work, persist, reason="pre_pause")
             safe_pause(live_id, dry_run=dry_run, ledger=work, ledger_path=persist, verify=not dry_run)
             gpu_running = False
+            work["gpu_session_open"] = False
+            if persist:
+                save_ledger(work, persist)
 
         if ops.get("do_not_auto_start_cm2", True):
             print("STOP: C0+C1 orchestration complete. CM2 is NOT started automatically.")
         return 0
 
-    except Exception:
-        if gpu_running and not dry_run:
-            try:
-                safe_pause(live_id, dry_run=False, ledger=work, ledger_path=persist)
-            except Exception as pause_exc:
-                collect_diagnostics(
-                    work, persist, "EMERGENCY_PAUSE_FAILED",
-                    {"machine_id": live_id, "error": repr(pause_exc)},
-                )
-        raise
+    except OrchestrationError as exc:
+        return handle_orchestration_failure(
+            exc, ledger=work, ledger_path=persist, machine_id=live_id,
+            gpu_running=gpu_running, clock=clock, dry_run=dry_run,
+        )
+    except Exception as exc:
+        # Unclassified — flush actual time; pause only if not a transfer/verify subclass
+        rc = handle_orchestration_failure(
+            exc, ledger=work, ledger_path=persist, machine_id=live_id,
+            gpu_running=gpu_running, clock=clock, dry_run=dry_run,
+        )
+        if rc == 1:
+            raise
+        return rc
 
 
 def main(argv: list[str] | None = None) -> int:

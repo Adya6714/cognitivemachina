@@ -44,4 +44,15 @@ Flow: parse `jl resume --json` → new ID → poll ready → validate name/stora
 
 ## Failure handling
 
-Bootstrap / parity / SSH failure → diagnostics + `jl pause` on the **current** bound ID. Never leave an idle billing GPU without explicit pause attempt.
+| Kind | Auto-pause? | Why |
+|------|-------------|-----|
+| `compute_failure` / `bootstrap_failure` / `parity_not_pass` | Yes | No at-risk `/tmp` science, or already pulled |
+| `transfer_failure` / `verification_failure` | **No** | Outputs may exist only under ephemeral `/tmp/...` |
+
+On transfer/verify failure the launcher:
+1. Flushes **actual** elapsed GPU seconds into the ledger (not phase estimates)
+2. **Preserves** the spending deadline
+3. Prints a billing alert + exact `pull_runs.sh` / `verify_run.py` / `jl pause` recovery commands
+4. Leaves the instance **RUNNING** until the operator verifies local preservation
+
+Never leave an idle billing GPU after compute/bootstrap failure without a pause attempt.

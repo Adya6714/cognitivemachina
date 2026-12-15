@@ -207,7 +207,7 @@ def test_mocked_e2e_resume_id_transition_and_pause(tmp_path: Path) -> None:
         ssh_log.append(mid)
         assert mid == 612001
 
-    def fake_pull(cfg2, mid, run_id, *, dry_run):
+    def fake_pull(cfg2, mid, run_id, *, dry_run, phase=None):
         assert mid == 612001
         d = Path("runs") / run_id
         d.mkdir(parents=True, exist_ok=True)
