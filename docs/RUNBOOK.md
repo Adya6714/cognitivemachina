@@ -1,6 +1,8 @@
 # JarvisLabs A100 40GB Execution Runbook (`v1.1`)
 
 > **Pre-flight rule:** Do **not** launch a GPU instance until the PI has approved [`prereg/v1.1_proposed.md`](../prereg/v1.1_proposed.md) (`CM1–CM4`, `C0` tolerances, `C2` & `C4` layouts) and the approved commit is pushed to the remote branch. Never put tokens or API keys inside git-tracked files or `.env` committed to the repo.
+>
+> Readiness pack (commands, budgets, CM2/CM3): [`CM_READINESS.md`](CM_READINESS.md). Findings inventory: [`FINDINGS_INVENTORY.md`](FINDINGS_INVENTORY.md). **C4 GPU spend is not authorised** until PI approval — use CPU cached diagnosis first (`xscale/analyze_c4_cached.py`).
 
 ---
 

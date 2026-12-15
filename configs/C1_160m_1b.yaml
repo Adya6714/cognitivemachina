@@ -1,7 +1,14 @@
 status: proposed
 phase: C1
-description: "C1 decisive cross-target cell: Pythia 160m -> 1b at k=12 (3/4 depth) and k=16 (terminal), 3 paired seeds."
+description: >
+  C1 decisive cross-target cell: Pythia 160m -> 1b at k=12 (3/4 depth) and k=16 (terminal),
+  3 paired seeds, same fit sets and optimizer as E1. Primary metric D12 (prospective hypothesis).
+  Do NOT retune layer selection from observed evaluation results.
 gate: CM-G1
+primary_metric: D12
+prospective_hypothesis: >
+  Interior three-quarter depth (k=12 of L=16) yields D12 > 0 relative to terminal readout (k=16),
+  analogous to D18 on the 410m target. Report whichever way it falls (Gate CM-G1).
 device_default: cuda
 dtype_default: float32
 estimated_gpu_hours: 2.0

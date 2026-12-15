@@ -106,6 +106,8 @@ def test_cpu_smoke_c4_methods_pythia70m(tmp_path: Path) -> None:
             assert res["train_log"][0][0] == 0
             assert res["train_log"][0][1] < 1e-4
 
+    cell_files = sorted((run_dir / "cells").glob("*.json"))
+    assert len(cell_files) == 3, [p.name for p in cell_files]
     summary = analyze_run(run_dir)
     assert summary["n_cells"] == 3
     generate_checksums(run_dir)

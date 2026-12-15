@@ -1,0 +1,61 @@
+status: proposed
+pending_pi:
+  - CM2
+phase: CM2
+description: >
+  Reduced second-family study: Qwen3-0.6B -> Qwen3-1.7B with predeclared relative
+  depths (interior + readout), full geometry/functional metrics, shuffled pairing,
+  native-source and target-readout baselines, matched optimizer budgets.
+  Does not freeze scientific specifications. Budget ceiling Rs 500.
+gate: CM-G2
+requires_identical_tokenizers: true
+device_default: cuda
+dtype_default: bfloat16
+estimated_gpu_hours: 4.0
+estimated_storage_gb: 100.0
+# Relative depths on L=28: 0.25, 0.50, 0.75, 1.00
+predeclared_relative_depths: [0.25, 0.50, 0.75, 1.00]
+absolute_depths_L28: [7, 14, 21, 28]
+metrics:
+  geometric_similarity: true
+  linear_cka: true
+  heldout_r2: true
+  target_kl: true
+  native_source_kl: true
+  prediction_agreement: true
+  draft_acceptance_estimates: true
+controls:
+  shuffled_pairing: true
+  native_source_baseline: true
+  target_readout_baseline: true  # k=L terminal stitch
+  matched_optimizer_budgets: true
+  equal_size_control: false  # no equal-size Qwen3 sibling in this reduced study; note limitation
+  numerical_precision_control: bfloat16_vs_float32_spotcheck
+  map_capacity_control: ridge_init_vs_kl_finetune
+defaults:
+  n_fit: 512
+  n_eval: 64
+  seq: 128
+  steps: 200
+  lr: 3.0e-3
+  batch_size: 8
+  obj: kl
+  method: stitch
+matrix:
+  pairs:
+    - src: S:qwen3-0.6b
+      tgt: qwen3-1.7b
+      depths: [7, 14, 21, 28]
+  seeds: [0, 1, 2]
+# Optional negative-control cells (same seeds, shuffled method) — PI may defer to save budget
+shuffled_optional:
+  estimated_extra_gpu_hours: 1.0
+  methods: [shuffled_control]
+  depths: [21, 28]
+  seeds: [0]
+notes:
+  - Verify tokenizer identity via verify_tokenizers_identical before any cell.
+  - Pinned revisions in configs/revisions.yaml (qwen3-0.6b, qwen3-1.7b).
+  - Prefer instruct-matched pair or base-matched pair consistently; do not mix.
+  - Do not retune depths from observed eval results.
+  - Evaluate whether geometric and functional optima differ (paired seeds; sequence + fit-run CIs).

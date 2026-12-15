@@ -359,7 +359,10 @@ def main(argv: list[str] | None = None) -> None:
     args = p.parse_args(argv)
 
     if args.all:
-        paths = sorted(Path("configs").glob("C*.yaml"))
+        # C0–C4 only (exclude CM2_/CM3_ proposed extensions from combined budget rollup)
+        paths = sorted(
+            p for p in Path("configs").glob("C*.yaml") if p.name[:2] in {"C0", "C1", "C2", "C3", "C4"}
+        )
         if not args.dry_run:
             raise SystemExit("--all is only supported with --dry-run (run phases one at a time).")
         print(format_dry_run(paths, option=args.option, show_cells=args.show_cells))

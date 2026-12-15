@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Adya6714/cognitivemachina/schemas/representation_analysis.schema.json",
+  "title": "RepresentationAnalysisRecord",
+  "description": "Common logical interface for Cognitive Machina and Computational Reasoning. Implement independently in each repo; no cross-repo runtime dependency.",
+  "type": "object",
+  "required": ["schema_version", "study_id", "activation", "cv", "alignment", "functional", "provenance"],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0.0-proposed" },
+    "study_id": {
+      "type": "string",
+      "description": "e.g. cognitivemachina:E1, cognitivemachina:CM2, computational-reasoning:<id>"
+    },
+    "activation": {
+      "type": "object",
+      "required": ["model_repo_id", "model_revision", "family", "layer_index", "layer_role", "position_policy"],
+      "properties": {
+        "model_repo_id": { "type": "string" },
+        "model_revision": { "type": "string", "minLength": 7 },
+        "family": { "type": "string", "enum": ["gpt_neox", "qwen3", "other"] },
+        "dtype": { "type": "string" },
+        "device": { "type": "string" },
+        "layer_index": { "type": "integer", "minimum": 0 },
+        "layer_role": {
+          "type": "string",
+          "enum": ["residual_in", "residual_out", "final_norm", "logits", "adapter_latent"]
+        },
+        "position_policy": { "type": "string" },
+        "tensor_subsample_seed": { "type": "integer" },
+        "tensor_hash": { "type": ["string", "null"] }
+      }
+    },
+    "cv": {
+      "type": "object",
+      "required": ["fit_split", "eval_splits", "seeds", "inference_unit"],
+      "properties": {
+        "fit_split": { "type": "string" },
+        "dev_split": { "type": ["string", "null"] },
+        "eval_splits": { "type": "array", "items": { "type": "string" } },
+        "fit_hash": { "type": ["string", "null"] },
+        "eval_hashes": { "type": "object", "additionalProperties": { "type": "string" } },
+        "seeds": { "type": "array", "items": { "type": "integer" } },
+        "inference_unit": { "type": "string", "enum": ["sequence", "token", "fit_run"] }
+      }
+    },
+    "alignment": {
+      "type": "object",
+      "properties": {
+        "cka_linear": { "type": ["number", "null"] },
+        "cka_post_norm": { "type": ["number", "null"] },
+        "cka_whitened": { "type": ["number", "null"] },
+        "r2_heldout": { "type": ["number", "null"] },
+        "map_class": {
+          "type": "string",
+          "enum": ["affine", "low_rank", "mlp", "predictive_latent", "temperature", "identity", "none"]
+        },
+        "n_parameters_trainable": { "type": ["integer", "null"] },
+        "train_flops": { "type": ["number", "null"] }
+      }
+    },
+    "functional": {
+      "type": "object",
+      "properties": {
+        "kl_target_q": { "type": ["number", "null"] },
+        "kl_target_source": { "type": ["number", "null"] },
+        "D_k": { "type": ["number", "null"] },
+        "G_native_gap": { "type": ["number", "null"] },
+        "top1_agreement": { "type": ["number", "null"] },
+        "cross_entropy_q": { "type": ["number", "null"] },
+        "draft_accept_estimate": { "type": ["number", "null"] },
+        "ci": {
+          "type": "object",
+          "properties": {
+            "method": { "type": "string" },
+            "low": { "type": "number" },
+            "high": { "type": "number" },
+            "unit": { "type": "string" }
+          }
+        }
+      }
+    },
+    "intervention": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "inject_residual",
+            "replace_logits",
+            "temperature",
+            "lowrank_correct",
+            "shuffle_pair",
+            "predictive_latent",
+            "none"
+          ]
+        },
+        "frozen_modules": { "type": "array", "items": { "type": "string" } },
+        "trainable_names": { "type": "array", "items": { "type": "string" } },
+        "anti_collapse": {
+          "type": "object",
+          "properties": {
+            "predictor_std": { "type": ["number", "null"] },
+            "target_std": { "type": ["number", "null"] },
+            "cosine_to_ema": { "type": ["number", "null"] },
+            "collapsed": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "required": ["git_commit", "config_hash"],
+      "properties": {
+        "git_commit": { "type": "string" },
+        "git_branch": { "type": "string" },
+        "dirty": { "type": "boolean" },
+        "config_hash": { "type": "string" },
+        "tokenizer_vocab_size": { "type": ["integer", "null"] },
+        "tokenizer_identical_verified": { "type": ["boolean", "null"] },
+        "dataset_revisions": { "type": "object", "additionalProperties": { "type": "string" } },
+        "cost_inr": { "type": ["number", "null"] }
+      }
+    }
+  }
+}

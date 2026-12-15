@@ -193,10 +193,19 @@ def test_all_campaign_configs_proposed_and_dry_run() -> None:
         specs = resolve_option_specs(cfg)
         assert [(s["option"], s["n_cells"], round(s["cost"]["total_inr"], 2)) for s in specs] == exp
 
-    txt = format_dry_run(sorted(Path("configs").glob("C*.yaml")))
+    c0_c4 = sorted(
+        p for p in Path("configs").glob("C*.yaml") if p.name[:2] in {"C0", "C1", "C2", "C3", "C4"}
+    )
+    txt = format_dry_run(c0_c4)
     assert "Combined C0-C4 Summary" in txt
     assert "Rs 1812.60" in txt
     assert "Rs 3323.10" in txt
+    # Proposed CM2/CM3 extensions dry-run independently without changing C0–C4 rollup
+    for extra in ("configs/CM2_qwen3_reduced.yaml", "configs/CM3_predictive_latent.yaml"):
+        cfg = load_campaign_config(extra)
+        assert cfg["status"] == "proposed"
+        specs = resolve_option_specs(cfg)
+        assert specs and specs[0]["n_cells"] > 0
 
     # Multi-option PENDING-PI configs must refuse execution unless --option is explicitly provided
     for p in ["configs/C2_large_pythia.yaml", "configs/C3_qwen3.yaml", "configs/C4_native_gap.yaml"]:

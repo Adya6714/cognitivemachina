@@ -1,6 +1,6 @@
 # cognitivemachina — Cross-Scale Latent Stitching & Similarity-vs-Function Evaluation
 
-**Repository state (`prep/v1.1`):** GPU-ready code, pinned revisions, C0 parity harness, C4 diagnostic methods, C5 offline analyzer, proposed C0–C4 configs, and CPU smoke tests are prepared and awaiting PI decisions (`CM1–CM4`) before any GPU spend. Existing v1.0 CPU results (`results/`, `replication/results/`) and frozen v1.0 preregistrations (`docs/05_preregistration_E1.md`, `07_preregistration_X3.md`, `11_preregistration_R1.md`) are untouched.
+**Repository state (`prep/v1.1`):** GPU-ready code, pinned revisions, C0 parity harness, C4 diagnostic methods, C5 offline analyzer, proposed C0–C4 / CM2 / CM3 configs, programme-integration docs, and CPU smoke tests are prepared and awaiting PI decisions (`CM1–CM4`) before any GPU spend. Cognitive Machina is the representation-transfer track of the broader Computational Reasoning programme (see `docs/PROGRAMME_INTEGRATION.md`) — results are **not** pooled across programmes. Existing v1.0 CPU results (`results/`, `replication/results/`) and frozen v1.0 preregistrations (`docs/05_preregistration_E1.md`, `07_preregistration_X3.md`, `11_preregistration_R1.md`) are untouched. **Do not claim speculative-decoding speed-up**; X3 negatives are preserved.
 
 ---
 
@@ -53,6 +53,12 @@ See [`docs/RUNBOOK.md`](docs/RUNBOOK.md) for the step-by-step JarvisLabs A100 40
 | `configs/C0_*.yaml` .. `C4_*.yaml` | `status: proposed` campaign configs for C0–C4 with `--dry-run` cost/cell tables |
 | `prereg/v1.1_proposed.md` | Proposed v1.1 preregistration (`status: proposed, PENDING-PI`) with `CM-G1` & `CM-G2` |
 | `docs/plan_v1.1.md` | Completion plan v1.1 (C0–C7 roadmap & budget) |
+| `docs/FINDINGS_INVENTORY.md` | Verified inventory of all completed experiments + inconsistencies |
+| `docs/PROGRAMME_INTEGRATION.md` | RQ1–RQ4 mapping + common representation-analysis interface |
+| `docs/C4_DIAGNOSIS.md` | Native-source gap CPU diagnosis (no new C4 GPU spend) |
+| `docs/CM3_predictive_latent.md` | Proposed predictive-latent architecture (not frozen) |
+| `docs/CM_READINESS.md` | C0/C1/CM2 readiness, commands, compute, open PI decisions |
+| `schemas/representation_analysis.schema.json` | Shared logical schema for CM and Computational Reasoning |
 | `docs/RUNBOOK.md` | JarvisLabs A100 40GB session runbook & pull/verify steps |
 | `xscale/common.py`, `ridge.py` | Device/dtype-agnostic Pythia (`GPTNeoX`) & Qwen3 model wrappers, tokenizer checks, float64 Ridge solver |
 | `xscale/run_cell.py`, `c4_methods.py` | Cell runner (`stitch`, `calibrated_source`, `native_lowrank`, `shuffled_control`) + structured `runs/<run_id>/` logging |
@@ -78,5 +84,9 @@ See [`docs/RUNBOOK.md`](docs/RUNBOOK.md) for the step-by-step JarvisLabs A100 40
 1. **CM1:** Approve reframed similarity-vs-function headline (X3 / drafting moved to appendix).
 2. **CM2:** Choose C3 Qwen3 target (`Qwen/Qwen3-1.7B` vs. `Qwen/Qwen3-4B`; both supported in `configs/C3_qwen3.yaml`).
 3. **CM3:** Approve or defer optional C6 (upper-layer component patching) and C7 (`Pythia-6.9b` on A100 80GB).
-4. **CM4:** Execution order relative to RC.
+4. **CM4:** Execution order relative to Computational Reasoning / RC.
 5. **C0 / C2 / C4 options:** Confirm proposed C0 tolerances, C2 layout (`24` cells recommended vs. `48` cells), and C4 layout (`12` cells seed 0 vs. `36` cells 3 seeds).
+6. **C0+C1 budget:** Dry-run total ≈ ₹302.10 vs ₹300 ceiling (storage overage) — accept, spot, or trim volume.
+7. **Freeze:** Do **not** auto-freeze `prereg/v1.1_proposed.md`; freeze only on explicit PI action.
+
+See [`docs/CM_READINESS.md`](docs/CM_READINESS.md) for exact future GPU commands.

@@ -1,5 +1,7 @@
 # Repository Audit — `cognitivemachina` (`prep/v1.1`)
 
+> **Follow-up (2026-12-15):** Verified findings inventory, programme integration, C4 CPU diagnosis, and CM3 proposal are in `docs/FINDINGS_INVENTORY.md`, `docs/PROGRAMME_INTEGRATION.md`, `docs/C4_DIAGNOSIS.md`, `docs/CM3_predictive_latent.md`, and `docs/CM_READINESS.md`. This file remains the 2026-12-07 scaffolding audit.
+
 - **Audit date:** 2026-12-07
 - **Base commit audited:** `e3a67f6` on `main` (`origin`: `https://github.com/Adya6714/cognitivemachina.git`)
 - **Worktree / branch:** `/Users/adya/cognitivemachina-prep-v1.1` on `prep/v1.1` (`main` untouched)

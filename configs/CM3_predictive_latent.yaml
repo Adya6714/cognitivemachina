@@ -1,0 +1,62 @@
+status: proposed
+pending_pi:
+  - CM3_pilot
+phase: CM3
+description: >
+  Proposed predictive-latent architecture pilot (conditions A–F). Not frozen.
+  Future GPU pilot budget ceiling Rs 250; CPU reference runs free via xscale/cm3_predictive.py.
+estimated_gpu_hours: 2.0
+estimated_storage_gb: 100.0
+device_default: cuda
+dtype_default: float32
+research_question: >
+  Can an adapter trained to predict future computational representations outperform
+  conventional representation matching under equivalent budgets?
+conditions:
+  - id: A
+    name: mse_hidden_state
+  - id: B
+    name: output_kl
+  - id: C
+    name: jepa_predictive_latent
+  - id: D
+    name: combined_latent_functional
+  - id: E
+    name: native_source_baseline
+  - id: F
+    name: param_matched_draft_head
+constraints:
+  identical_inference_information: true
+  no_future_token_leakage: true
+  frozen_target: true
+  anti_collapse_diagnostics: true
+  parameter_matched: true
+  train_flop_accounting: true
+  infer_flop_accounting: true
+  native_draft_acceptance_baseline: true
+  e2e_latency_plan: docs/CM3_predictive_latent.md
+  speculative_verification_semantics: leviathan_exact
+  no_novelty_before_literature_audit: true
+# Expandable dry-run matrix (A/B/C/E × 2 depths × 2 seeds = 16 conceptual cells; runner treats as stitch placeholders)
+defaults:
+  n_fit: 256
+  n_eval: 64
+  seq: 128
+  steps: 200
+  lr: 3.0e-3
+  batch_size: 8
+  obj: kl
+  method: stitch
+matrix:
+  pairs:
+    - src: S:70m
+      tgt: 410m
+      depths: [18, 24]
+  seeds: [0, 1]
+pilot_conditions: [A, B, C, E]
+cpu_reference:
+  command: uv run python -m xscale.cm3_predictive --steps 50 --seed 0
+notes:
+  - Distinguish representation science from systems speed-up.
+  - Preserve E1 negative drafting lesson; do not claim speculative decoding speed-up.
+  - Reuse representations where possible to stay under Rs 250.
