@@ -27,11 +27,105 @@ from xscale.manifest import (
     collect_revisions,
     enforce_clean_tree_for_gpu,
     estimate_cost,
+    git_info,
     make_run_id,
     utc_now_iso,
     write_manifest,
 )
+from xscale.ops_ledger import (
+    default_ledger_path,
+    load_ledger,
+    register_completed_cell,
+    save_ledger,
+    validate_resumable_cell,
+)
+from xscale.revisions import get_model_spec
 from xscale.run_cell import default_cell_id, run_cell
+
+
+def _expected_model_revisions(cell: dict[str, Any]) -> dict[str, Any]:
+    """Pinned revisions for src/tgt used in provenance validation."""
+    out: dict[str, Any] = {}
+    for key, raw in (("src", cell["src"]), ("tgt", cell["tgt"])):
+        name = raw[2:] if isinstance(raw, str) and raw.startswith("S:") else raw
+        try:
+            out[key] = get_model_spec(str(name))
+        except KeyError:
+            out[key] = {"name": name, "revision": cell.get(f"{key}_rev")}
+    return out
+
+
+def _cell_config_fingerprint(cell: dict[str, Any]) -> str:
+    import hashlib
+    import json as _json
+
+    payload = {
+        "src": cell["src"],
+        "tgt": cell["tgt"],
+        "k": int(cell["k"]),
+        "obj": cell["obj"],
+        "method": cell.get("method", "stitch"),
+        "seed": int(cell["seed"]),
+        "n_fit": int(cell.get("n_fit", 512)),
+        "n_eval": int(cell.get("n_eval", 64)),
+        "seq": int(cell.get("seq", 128)),
+        "steps": int(cell.get("steps", 200)),
+        "lr": float(cell.get("lr", 3e-3)),
+        "batch_size": int(cell.get("batch_size", 8)),
+    }
+    return hashlib.sha256(_json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def _validate_skip_or_raise(
+    *,
+    ledger: dict[str, Any],
+    run_id: str,
+    cell: dict[str, Any],
+    out_path: Path,
+    git_commit: str | None,
+) -> None:
+    """Fail closed before skipping a resumed cell."""
+    ok, errors = validate_resumable_cell(
+        ledger,
+        run_id=run_id,
+        cell_id=cell["cell_id"],
+        cell_path=out_path,
+        expected_config_hash=_cell_config_fingerprint(cell),
+        expected_git_commit=git_commit,
+        expected_model_revisions=_expected_model_revisions(cell),
+        expected_fit_hash=None,  # content fit_hash presence checked below
+    )
+    prev = json.loads(out_path.read_text(encoding="utf-8"))
+    # Configuration: args must match the scheduled cell
+    args = prev.get("args") or {}
+    for field, expect in (
+        ("src", cell["src"]),
+        ("tgt", cell["tgt"]),
+        ("k", int(cell["k"])),
+        ("obj", cell["obj"]),
+        ("seed", int(cell["seed"])),
+    ):
+        got = args.get(field, prev.get(field))
+        if got is not None and got != expect:
+            errors.append(f"config field {field}: cell={got} scheduled={expect}")
+    method_got = args.get("method", prev.get("method", "stitch"))
+    if method_got != cell.get("method", "stitch"):
+        errors.append(f"method mismatch: cell={method_got} scheduled={cell.get('method', 'stitch')}")
+    if not prev.get("fit_hash"):
+        errors.append("missing fit_hash (fitting-data provenance)")
+    # Model revisions if recorded in cell
+    cell_revs = prev.get("revisions") or {}
+    expected = _expected_model_revisions(cell)
+    for side in ("src", "tgt"):
+        want = (expected.get(side) or {}).get("revision")
+        got = cell_revs.get(side)
+        if want and got and want != got:
+            errors.append(f"revision {side}: cell={got} pinned={want}")
+    if not ok or errors:
+        raise RuntimeError(
+            f"Refuse to skip resumed cell {cell['cell_id']}: provenance validation failed: "
+            + "; ".join(errors)
+        )
 
 
 def load_campaign_config(path: str | Path) -> dict[str, Any]:
@@ -326,6 +420,22 @@ def run_campaign(
         torch.cuda.synchronize()
     t0 = time.time()
 
+    # Persistent ops ledger for this run_id — spent totals must not reset on resume
+    ledger_path = Path(os.environ.get("CM_OPS_LEDGER", str(default_ledger_path(Path("runs/_ops") / rid))))
+    ledger = load_ledger(ledger_path)
+    if ledger.get("run_id") and ledger["run_id"] != rid:
+        raise RuntimeError(
+            f"Ops ledger at {ledger_path} belongs to run_id={ledger['run_id']}, not {rid}. "
+            "Refuse to continue (would mix budget accounting)."
+        )
+    ledger["run_id"] = rid
+    # Preserve existing spent; only set ceiling if missing
+    if ceiling is not None and ledger.get("budget_ceiling_inr") is None:
+        ledger["budget_ceiling_inr"] = float(ceiling)
+    gstate = git_info()
+    git_commit = gstate.get("git_commit")
+    save_ledger(ledger, ledger_path)
+
     cell_records: list[dict[str, Any]] = []
     model_names: list[str] = []
     seeds: set[int] = set()
@@ -336,8 +446,30 @@ def run_campaign(
         cell_id = cell["cell_id"]
         out_path = run_dir / "cells" / f"{cell_id}.json"
         if resume and out_path.exists():
+            _validate_skip_or_raise(
+                ledger=ledger,
+                run_id=rid,
+                cell=cell,
+                out_path=out_path,
+                git_commit=git_commit,
+            )
             skipped += 1
             prev = json.loads(out_path.read_text(encoding="utf-8"))
+            register_completed_cell(
+                ledger,
+                run_id=rid,
+                cell_id=cell_id,
+                cell_path=out_path,
+                config_hash=_cell_config_fingerprint(cell),
+                git_commit=git_commit,
+                model_revisions=_expected_model_revisions(cell),
+                fit_hash=prev.get("fit_hash"),
+                eval_hashes={
+                    sp: (prev.get("eval") or {}).get(sp, {}).get("eval_hash")
+                    for sp in ("pile", "wiki")
+                },
+            )
+            save_ledger(ledger, ledger_path)
             cell_records.append(
                 {
                     "cell_id": cell_id,
@@ -350,6 +482,7 @@ def run_campaign(
                     "seconds": prev.get("seconds"),
                     "out": str(out_path),
                     "resumed": True,
+                    "provenance_validated": True,
                 }
             )
             continue
@@ -433,6 +566,21 @@ def run_campaign(
                 f"Cell {cell_id} failed; automatic pause written to {pause_path}. "
                 "Resume with the same --run_id after fixing the fault."
             ) from exc
+        out_written = Path(res["args"]["out"])
+        register_completed_cell(
+            ledger,
+            run_id=rid,
+            cell_id=res["cell_id"],
+            cell_path=out_written,
+            config_hash=_cell_config_fingerprint(cell),
+            git_commit=git_commit,
+            model_revisions=_expected_model_revisions(cell),
+            fit_hash=res.get("fit_hash"),
+            eval_hashes={
+                sp: (res.get("eval") or {}).get(sp, {}).get("eval_hash") for sp in ("pile", "wiki")
+            },
+        )
+        save_ledger(ledger, ledger_path)
         cell_records.append(
             {
                 "cell_id": res["cell_id"],

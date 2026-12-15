@@ -34,9 +34,13 @@ gpus:
   A100_40GB:
     catalogue_inr_per_hour: 84.24
     spot_catalogue_inr_per_hour: 74.52
+    conservative_planning_inr_per_hour: 99.40  # = 84.24 * 1.18 pending GST reconciliation
   A100_80GB:
     catalogue_inr_per_hour: 140.94
     spot_catalogue_inr_per_hour: 84.24
+  L4:
+    catalogue_inr_per_hour: 41.31
+    spot_catalogue_inr_per_hour: null
   A30:
     catalogue_inr_per_hour: 38.88
     spot_catalogue_inr_per_hour: 27.54
@@ -44,3 +48,5 @@ default_gpu: A100_40GB
 notes:
   - Historical CM manifests used billed Rs 99.40/h = 84.24 * 1.18.
   - If PI confirms invoices already include GST in the catalogue figure, set gst_included_in_catalogue: true.
+  - Present BOTH catalogue ex-GST and catalogue+GST in ops plans; use 99.40/h for C0+C1 ceiling checks.
+  - Storage is billed separately at storage_inr_per_gb_per_hour; CR instance 611230 has 350GB, not 100GB.

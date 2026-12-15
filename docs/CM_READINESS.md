@@ -3,7 +3,9 @@
 **Status:** implementation + documentation ready; scientific specs remain **proposed / PENDING-PI** (not auto-frozen).  
 **Constraint:** Do not start GPUs from this pack until PI approval. Do not modify frozen v1.0 results or preregistrations.
 
-Companion docs: [`FINDINGS_INVENTORY.md`](FINDINGS_INVENTORY.md), [`C4_DIAGNOSIS.md`](C4_DIAGNOSIS.md), [`CM3_predictive_latent.md`](CM3_predictive_latent.md), [`PROGRAMME_INTEGRATION.md`](PROGRAMME_INTEGRATION.md), [`RUNBOOK.md`](RUNBOOK.md), [`../prereg/v1.1_proposed.md`](../prereg/v1.1_proposed.md).
+Companion docs: [`FINDINGS_INVENTORY.md`](FINDINGS_INVENTORY.md), [`C4_DIAGNOSIS.md`](C4_DIAGNOSIS.md), [`CM3_predictive_latent.md`](CM3_predictive_latent.md), [`PROGRAMME_INTEGRATION.md`](PROGRAMME_INTEGRATION.md), [`RUNBOOK.md`](RUNBOOK.md), [`PRODUCTION_OPS_C0_C1.md`](PRODUCTION_OPS_C0_C1.md), [`CKA_R2_AUDIT.md`](CKA_R2_AUDIT.md), [`../prereg/v1.1_proposed.md`](../prereg/v1.1_proposed.md), [`../prereg/C0_C1_FREEZE_PACK_proposed.md`](../prereg/C0_C1_FREEZE_PACK_proposed.md).
+
+**Ops:** Mac launcher `scripts/jl_c0_c1_orchestrate.py` + ledger `xscale/ops_ledger.py`. `PAUSED.json` ≠ `jl pause`. Budget/deadline persist across resume; cell skip requires provenance validation. Does **not** auto-start CM2.
 
 ---
 

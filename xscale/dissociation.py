@@ -99,6 +99,74 @@ def sequence_level_ci_note() -> str:
     )
 
 
+def d_k(kl_terminal: float, kl_interior: float) -> float:
+    """D_k = KL(p_T‖q_L) − KL(p_T‖q_k). Positive => interior stitch beats terminal readout."""
+    return float(kl_terminal) - float(kl_interior)
+
+
+def prespecified_geo_func_contrast(
+    per_seed: list[dict[str, Any]],
+    *,
+    geometric_k: int,
+    functional_k: int,
+    predeclared_depths: list[int],
+) -> dict[str, Any]:
+    """Direct prespecified contrast: geometric preference depth vs functional preference depth.
+
+    Does NOT select depths from observed peaks. Both k's must be in the predeclared set.
+    For C1: geometric_k=16 (terminal CKA preference hypothesis), functional_k=12 (D12).
+    Primary functional endpoint remains D12; this contrast reports whether geometric and
+    functional preferences disagree at the *predeclared* pair — not a post-hoc optimum.
+    """
+    if geometric_k not in predeclared_depths or functional_k not in predeclared_depths:
+        raise ValueError(
+            f"Contrast depths ({geometric_k}, {functional_k}) must be in predeclared {predeclared_depths}"
+        )
+    rows = []
+    d12_vals = []
+    for row in per_seed:
+        depths = list(row["depths"])
+        if depths != list(predeclared_depths):
+            raise ValueError(f"Depth set {depths} != predeclared {predeclared_depths}")
+        i_g = depths.index(geometric_k)
+        i_f = depths.index(functional_k)
+        cka_prefers_geo = float(row["cka"][i_g]) >= float(row["cka"][i_f])
+        kl_prefers_func = float(row["kl"][i_f]) <= float(row["kl"][i_g])
+        d_val = d_k(row["kl"][i_g], row["kl"][i_f])  # terminal − interior when geo=L, func=interior
+        d12_vals.append(d_val)
+        rows.append(
+            {
+                "seed": int(row["seed"]),
+                "cka_geometric_k": float(row["cka"][i_g]),
+                "cka_functional_k": float(row["cka"][i_f]),
+                "kl_geometric_k": float(row["kl"][i_g]),
+                "kl_functional_k": float(row["kl"][i_f]),
+                "cka_prefers_geometric_k": cka_prefers_geo,
+                "kl_prefers_functional_k": kl_prefers_func,
+                "dissociated_at_pair": cka_prefers_geo and kl_prefers_func and geometric_k != functional_k,
+                "D_functional_vs_geometric": d_val,
+            }
+        )
+    n = len(rows)
+    return {
+        "geometric_k": geometric_k,
+        "functional_k": functional_k,
+        "predeclared_depths": list(predeclared_depths),
+        "n_seeds": n,
+        "mean_D": float(np.mean(d12_vals)) if n else None,
+        "seed_D_values": d12_vals,
+        "fraction_dissociated_at_pair": float(sum(1 for r in rows if r["dissociated_at_pair"]) / n) if n else None,
+        "rows": rows,
+        "rule": (
+            "Do not claim geometry–function dissociation via post-hoc argmax/argmin over a depth sweep. "
+            "Use this prespecified (geometric_k, functional_k) contrast, and report D at functional_k "
+            "vs geometric_k as the primary paired contrast."
+        ),
+        "uncertainty_unit": "fit_run",
+        "not_model_replication": True,
+    }
+
+
 def analyze_curve_group(
     cells_by_seed: dict[int, dict[int, dict[str, Any]]],
     *,
