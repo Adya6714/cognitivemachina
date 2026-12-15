@@ -8,7 +8,7 @@
 
 ## Full commit SHA
 
-Filled at commit time on `prep/v1.1` (see git history for `docs/CM3_READINESS.md`).
+`0ad6323270ed42186c0730be25fa3c65607de4c1` (CM3 mapping + readiness on `prep/v1.1`)
 
 ---
 

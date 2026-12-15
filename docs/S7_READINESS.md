@@ -7,7 +7,7 @@
 
 ## Full commit SHA
 
-Filled at commit time on `prep/v1.1` (see git history for `docs/S7_READINESS.md`).
+`a53cd97226a286675449fecefc259924214fa8c9` (S7 bridge introduction on `prep/v1.1`)
 
 ---
 

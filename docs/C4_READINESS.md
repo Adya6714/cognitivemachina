@@ -8,7 +8,7 @@
 
 ## Full commit SHA
 
-Filled at commit time (see git history for `docs/C4_READINESS.md` / `xscale/c4_ladder.py`).
+`7ece9fc75e005128e59be9edb5c108b46f843df9` (C4 ladder introduction on `prep/v1.1`)
 
 ---
 
