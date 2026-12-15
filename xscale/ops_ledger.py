@@ -50,7 +50,7 @@ def load_ledger(path: Path) -> dict[str, Any]:
             "instance": {},
             "git_commit": None,
             "deadline_utc": None,
-            "budget_ceiling_inr": 320.0,
+            "budget_ceiling_inr": 350.0,
             "planning_compute_inr_per_hour": 99.40,
             "catalogue_compute_inr_per_hour": 84.24,
             "gst_rate": 0.18,
@@ -127,7 +127,7 @@ def add_usage(
 
 def remaining_budget_inr(ledger: dict[str, Any], *, mode: str = "conservative") -> float:
     recompute_totals(ledger)
-    ceiling = float(ledger.get("budget_ceiling_inr", 320.0))
+    ceiling = float(ledger.get("budget_ceiling_inr", 350.0))
     key = {
         "conservative": "total_inr_conservative",
         "catalogue_ex_gst": "total_inr_catalogue_ex_gst",

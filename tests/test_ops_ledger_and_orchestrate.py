@@ -192,5 +192,5 @@ def test_orchestrator_refuses_cm2_flag_in_config() -> None:
     cfg = yaml.safe_load(Path("configs/jl_c0_c1.yaml").read_text())
     assert cfg["ops"]["do_not_auto_start_cm2"] is True
     assert cfg["ops"]["require_c0_pass_before_c1"] is True
-    assert cfg["ops"]["combined_budget_ceiling_inr"] == 320.0
+    assert cfg["ops"]["combined_budget_ceiling_inr"] == 350.0
     assert cfg["ops"]["planning_compute_inr_per_hour"] == 99.40

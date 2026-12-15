@@ -1,55 +1,55 @@
 # Mac-side JarvisLabs orchestration for C0+C1 only.
 # status: operational proposed — does not freeze science; does not auto-start GPUs.
 #
-# Existing CR instances (observed 2026-12-15 via `jl list`):
-#   611230 name=rc-e4  A30  storage=350GB  status=Paused  ← CR; /home may be near full
+# Observed paused instances (do NOT modify without PI; do NOT touch CR venvs/caches):
+#   611230 name=rc-e4  A30  storage=350GB  status=Paused
 #   609620 name=rc-s5  A30  storage=150GB  status=Paused
-# Do NOT modify CR virtualenvs. Prefer a dedicated CM instance or an isolated path.
+# A fresh 100GB CM instance is preferred when available — do not assume it exists.
 
 project: cognitivemachina
 phase: C0_C1
 git_branch: prep/v1.1
-# Pin at launch time is recorded into the ledger; launcher refuses dirty local tree for --execute.
 required_commit: null  # set to exact SHA when PI freezes; null => use current HEAD
 
-# Explicit instance binding (required for --execute)
 instance:
-  machine_id: null          # REQUIRED at execute time, e.g. 611230 only if PI authorises reuse
+  machine_id: null          # REQUIRED at --live: paused ID to resume (may change after resume)
   expected_name_prefix: "cm-"
-  gpu_sku: A100             # jl resume -g A100  (40GB catalogue)
-  refuse_if_instance_id_changed: true
-  refuse_cr_names: ["rc-e4", "rc-s5"]  # do not silently reuse CR instances
-  allow_reuse_cr_instance: false       # PI must set true explicitly to reuse 611230
+  gpu_sku: A100             # jl resume -g A100
+  # Resume allocates a NEW machine_id; continuity validated via name/storage/region.
+  refuse_unrelated_instance: true
+  refuse_cr_names: ["rc-e4", "rc-s5"]
+  allow_reuse_cr_instance: false   # PI must set true for isolated /tmp reuse of 611230/609620
+  require_gpu_match_before_resume: false  # allow A30 paused → resume -g A100
 
-# Remote deployment (isolated from CR)
 remote:
   repo_root: /tmp/cognitivemachina_c0c1
-  # Never use CR's .venv; always create project-local uv env under repo_root
   use_isolated_uv_venv: true
   min_free_disk_gb: 40
   warn_if_home_pct_used_above: 85
+  # Prefer --bundle deploy (no clone credentials). HTTPS clone works while repo is public.
+  prefer_git_bundle: true
+  predownload_models_on_bootstrap: false  # avoid surprise HF downloads; use existing caches if any
   predownload_models: ["70m", "160m", "410m", "1b"]
-  predownload_datasets: true
+  predownload_datasets: false
 
-# Persistent deadline / budget (Mac-side ledger under runs/_ops/)
 ops:
   ledger_dir: runs/_ops/c0_c1
-  combined_budget_ceiling_inr: 320.0
-  planning_compute_inr_per_hour: 99.40   # conservative A100 rate pending GST reconciliation
+  # ALL-INCLUSIVE ceiling: science + provisioning + storage + collection + pause
+  combined_budget_ceiling_inr: 350.0
+  planning_compute_inr_per_hour: 99.40
   catalogue_compute_inr_per_hour: 84.24
   gst_rate: 0.18
   storage_inr_per_gb_per_hour: 0.0130
-  # Actual storage billed while instance exists (CR 350GB observed; plan for dedicated CM volume)
   planned_storage_gb: 100
-  # If reusing CR disk, set actual_storage_gb to instance storage_gb from jl list
-  actual_storage_gb: null
-  # Wall-clock deadline (UTC ISO). Null => derived from remaining budget / planning rate.
+  actual_storage_gb: null   # set from jl list after resume
   deadline_utc: null
   max_wall_hours: 4.0
-  ops_overhead_hours: 0.15   # resume/deploy/pull/pause advisory; science ceiling uses C0+C1 only
+  ops_overhead_hours: 0.35  # resume + deploy + pull + pause (included in ceiling)
   do_not_auto_start_cm2: true
   require_c0_pass_before_c1: true
   pause_instance_after_verified_pull: true
+  # Per-cell projected seconds used by campaign runner (partial cells pause on failure)
+  estimated_seconds_per_cell: 1200
 
 phases:
   C0:
@@ -61,3 +61,16 @@ phases:
     run_id: c1_160m_1b_v1_1
     estimated_gpu_hours: 2.0
     requires_c0_status: PASS
+
+deployment_scenarios:
+  fresh_100gb:
+    storage_gb: 100
+    note: "Preferred when a new CM instance can be created; not assumed to exist"
+  existing_150gb_609620:
+    storage_gb: 150
+    machine_id: 609620
+    note: "Isolated /tmp only; never modify CR environment"
+  existing_350gb_611230:
+    storage_gb: 350
+    machine_id: 611230
+    note: "Isolated /tmp only; preserve CR model caches; /home may be nearly full"

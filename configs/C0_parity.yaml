@@ -1,5 +1,5 @@
 status: proposed
-# Scientific decisions 2026-12-15: C0+C1 combined planning ceiling Rs 320 (not auto-frozen).
+# Scientific decisions: C0+C1 all-inclusive proposed ceiling Rs 350 (not auto-frozen).
 pending_pi:
   - C0_tolerances
 phase: C0
@@ -7,8 +7,8 @@ description: "C0 parity harness: re-run 3 existing reference cells on GPU and re
 runner: parity
 device_default: cuda
 dtype_default: float32
-budget_ceiling_inr: 110.0
-combined_c0_c1_ceiling_inr: 320.0
+budget_ceiling_inr: 120.0
+combined_c0_c1_ceiling_inr: 350.0
 estimated_gpu_hours: 1.0
 estimated_storage_gb: 100.0
 tolerances:

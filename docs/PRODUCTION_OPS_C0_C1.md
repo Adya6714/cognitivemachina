@@ -1,69 +1,47 @@
 # Production ops — C0+C1 Mac-side JarvisLabs launcher
 
-**No automatic GPU start.** Default is plan/dry-run.  
-**PAUSED.json** stops research cells only; **`jl pause`** stops GPU billing (issued after verified local pull).
+**No automatic GPU start.** Default is plan / dry-run (no ledger writes, no deadline).  
+**PAUSED.json** ≠ **`jl pause`**. Resume may allocate a **new machine_id**.
 
-## Prerequisites
+## Ceiling
 
-- Branch `prep/v1.1`, clean tree for `--execute --live`
-- `jl` CLI authenticated (`jl list --json`)
-- Dedicated CM instance preferred; CR `rc-e4`/`rc-s5` refused unless `allow_reuse_cr_instance: true`
-- Never modify CR `.venv`; remote uses `/tmp/cognitivemachina_c0c1` + isolated `uv`
-- Account **actual** `storage_gb` (CR 611230 = 350GB)
+**₹350 all-inclusive** (C0 + C1 + resume/deploy/pull/pause overhead + actual storage).  
+Do not exclude ops to fit the budget.
 
-## Plan (cost scenarios, no GPU)
+## Instances (do not modify CR)
 
-```bash
-cd /path/to/cognitivemachina   # prep/v1.1 worktree
-uv run python scripts/jl_c0_c1_orchestrate.py --plan
-# or with known disk:
-uv run python scripts/jl_c0_c1_orchestrate.py --plan --storage-gb 350
-```
+| ID | Name | GPU | Storage | Note |
+|----|------|-----|---------|------|
+| 611230 | rc-e4 | A30 | 350GB | CR caches; isolated `/tmp` only if PI allows |
+| 609620 | rc-s5 | A30 | 150GB | contents unknown; isolated `/tmp` only if PI allows |
+| (none assumed) | cm-* | A100 | 100GB | Preferred **fresh** deploy when creatable |
 
-Prints catalogue **ex-GST**, catalogue **+GST**, and **conservative ₹99.40/h** totals vs ₹320 ceiling.
-
-## Dry orchestration (no jl resume)
+## Plan
 
 ```bash
-uv run python scripts/jl_c0_c1_orchestrate.py --execute
+uv run python scripts/jl_c0_c1_orchestrate.py --plan --storage-gb 100
+uv run python scripts/jl_c0_c1_orchestrate.py --plan --scenario fresh_100
+uv run python scripts/jl_c0_c1_orchestrate.py --plan --scenario existing_150
+uv run python scripts/jl_c0_c1_orchestrate.py --plan --scenario existing_350
 ```
 
-## Live orchestration (PI-approved only)
+## Dry execute (no jl, no ledger mutation)
 
 ```bash
-# Bind explicit instance + GPU SKU
-uv run python scripts/jl_c0_c1_orchestrate.py --execute --live \
-  --machine-id <ID> --gpu A100 --storage-gb <GB_FROM_jl_list>
+uv run python scripts/jl_c0_c1_orchestrate.py --execute --machine-id <PAUSED_ID>
 ```
 
-Sequence: validate env → `jl resume <ID> -g A100` → isolated deploy → C0 → pull/verify → **refuse C1 unless C0 PASS** → C1 → pull/verify → `jl pause` → **stop (no CM2)**.
+## Live (PI-approved only)
 
-## Monitoring
+Repo is currently **public**; still prefer bundle so no credentials appear in argv/logs:
 
 ```bash
-jl list --json
-jl status <ID>          # if available
-tail -f runs/_ops/c0_c1/ledger.json
-ls runs/_ops/c0_c1/diagnostics/
-# After pull:
-uv run python scripts/verify_run.py --verify runs/c0_parity_v1_1
-uv run python scripts/verify_run.py --verify runs/c1_160m_1b_v1_1
+uv run python scripts/jl_c0_c1_orchestrate.py --execute --live --bundle \
+  --machine-id <PAUSED_ID> --gpu A100 --storage-gb <GB_FROM_jl_list>
 ```
 
-## Manual pause (emergency)
+Flow: parse `jl resume --json` → new ID → poll ready → validate name/storage/region/GPU → bind ledger → isolated deploy → C0 → pull → **gate on downloaded parity_report** → C1 → pull → `jl pause` **new ID** → verify Paused → stop (no CM2).
 
-```bash
-jl pause <ID> -y
-```
+## Failure handling
 
-## Resume without duplicate cells
-
-Re-run the same `--run_id`. Campaign validates cell SHA256, config fingerprint, model revisions, fit_hash presence, and code provenance before skip. Ledger `spent` is **not** reset.
-
-## Campaign-only (already on resumed GPU)
-
-```bash
-uv run python -m xscale.run_campaign configs/C0_parity.yaml --device cuda --dtype float32 --run_id c0_parity_v1_1
-# only after C0 PASS:
-uv run python -m xscale.run_campaign configs/C1_160m_1b.yaml --device cuda --dtype float32 --run_id c1_160m_1b_v1_1
-```
+Bootstrap / parity / SSH failure → diagnostics + `jl pause` on the **current** bound ID. Never leave an idle billing GPU without explicit pause attempt.

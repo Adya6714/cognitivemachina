@@ -32,15 +32,15 @@ Companion docs: [`FINDINGS_INVENTORY.md`](FINDINGS_INVENTORY.md), [`C4_DIAGNOSIS
 | Primary metric | **D12** (and D16); Gate CM-G1 |
 | Config | `configs/C1_160m_1b.yaml` |
 
-### Budget C0+C1 (JarvisLabs A100 40GB, 2026-12-15)
-| Phase | Hours | Compute @ ₹99.40/h* | Storage @ ₹1.30/h/100GB | Total |
-|---|---|---|---|---|
-| C0 | 1.0 | ₹99.40 | ₹1.30 | **₹100.70** |
-| C1 | 2.0 | ₹198.80 | ₹2.60 | **₹201.40** |
-| **Sum** | **3.0** | | | **₹302.10** |
+### Budget C0+C1 (JarvisLabs A100 40GB) — **₹350 all-inclusive**
+| Component | Hours | Notes |
+|---|---|---|
+| C0 | 1.0 | parity |
+| C1 | 2.0 | 160m→1b k=12/16 × 3 seeds |
+| Ops overhead | 0.35 | resume + deploy + pull + pause |
+| **All-in** | **3.35** | + actual storage GB |
 
-\*Default billing mode: catalogue ₹84.24/h × 1.18 GST = ₹99.40/h (`configs/billing.yaml`).  
-**Ceiling revised to ₹320:** dry-run ₹302.10 is within ceiling. **Do not cut C1 seeds or retune k.**
+\*Planning rate ₹99.40/h (`configs/billing.yaml`). Ceiling **₹350** includes provisioning/storage/collection/pause — do not exclude ops to fit. Prefer fresh 100GB; 150/350GB isolated reuse requires PI + no CR venv/cache modification.
 
 ---
 

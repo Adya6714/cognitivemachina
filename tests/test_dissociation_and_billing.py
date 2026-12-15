@@ -63,9 +63,10 @@ def test_cm2_required_shuffled_controls_expand() -> None:
     assert float(specs[0]["cost"]["total_inr"]) <= 500.0
 
 
-def test_c0_c1_combined_under_320() -> None:
+def test_c0_c1_combined_under_350() -> None:
     c0 = resolve_option_specs(load_campaign_config("configs/C0_parity.yaml"))[0]
     c1 = resolve_option_specs(load_campaign_config("configs/C1_160m_1b.yaml"))[0]
     total = float(c0["cost"]["total_inr"]) + float(c1["cost"]["total_inr"])
-    assert total <= 320.0
+    assert total <= 350.0
     assert Path("configs/billing.yaml").exists()
+    assert float(load_campaign_config("configs/C0_parity.yaml")["combined_c0_c1_ceiling_inr"]) == 350.0

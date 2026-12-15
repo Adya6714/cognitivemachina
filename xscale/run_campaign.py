@@ -487,29 +487,39 @@ def run_campaign(
             )
             continue
 
-        # Runtime budget guard using wall clock so far
+        # Runtime + per-cell projected budget guard (refuse to START a cell that would blow the ceiling).
+        # A running cell is atomic; on failure we write PAUSED.json so resume does not re-run completed cells.
         if enforce_budget and ceiling is not None and dev.type == "cuda":
             elapsed_h = (time.time() - t0) / 3600.0
-            live = estimate_cost(
-                gpu_hours=elapsed_h,
-                storage_gb=float(cfg.get("estimated_storage_gb", DEFAULT_STORAGE_GB)),
-                wall_hours=elapsed_h,
+            storage_gb = float(cfg.get("estimated_storage_gb", DEFAULT_STORAGE_GB))
+            per_cell_s = float(
+                cell.get("estimated_seconds")
+                or cfg.get("estimated_seconds_per_cell")
+                or 1200.0
             )
-            if live["total_inr"] > float(ceiling):
+            projected_h = elapsed_h + per_cell_s / 3600.0
+            live = estimate_cost(gpu_hours=elapsed_h, storage_gb=storage_gb, wall_hours=elapsed_h)
+            projected = estimate_cost(
+                gpu_hours=projected_h, storage_gb=storage_gb, wall_hours=projected_h
+            )
+            if live["total_inr"] > float(ceiling) or projected["total_inr"] > float(ceiling):
                 pause = {
                     "status": "PAUSED",
-                    "reason": "BUDGET_CEILING",
+                    "reason": "BUDGET_CEILING_OR_PROJECTED_CELL",
                     "spent_estimate_inr": live["total_inr"],
+                    "projected_with_next_cell_inr": projected["total_inr"],
+                    "projected_cell_seconds": per_cell_s,
                     "ceiling_inr": float(ceiling),
                     "completed_cells": len(cell_records),
                     "next_cell_id": cell_id,
                     "run_id": rid,
                     "time_utc": utc_now_iso(),
+                    "note": "Partial/failed cells do not auto-retry; resume skips completed JSON only after provenance checks.",
                 }
                 pause_path.write_text(json.dumps(pause, indent=2), encoding="utf-8")
                 raise RuntimeError(
-                    f"Automatic pause: live cost estimate Rs {live['total_inr']:.2f} "
-                    f"exceeded ceiling Rs {float(ceiling):.2f}. Wrote {pause_path}."
+                    f"Automatic pause: live Rs {live['total_inr']:.2f} / projected Rs {projected['total_inr']:.2f} "
+                    f"vs ceiling Rs {float(ceiling):.2f}. Wrote {pause_path}."
                 )
 
         ns = SimpleNamespace(
