@@ -2,7 +2,12 @@
 
 **Status:** implementation ready for PI review; **not scientifically frozen**; **no GPU launch**.  
 **Freeze pack:** [`prereg/CM2_FREEZE_PACK_proposed.md`](../prereg/CM2_FREEZE_PACK_proposed.md)  
-**Does not auto-start after C1.**
+**Does not auto-start after C1.**  
+**Branch:** `prep/v1.1`
+
+## Full commit SHA
+
+`753cc5d20174c0dcee0019eeba623d57598daaab` (CM2 production pack on `prep/v1.1`)
 
 ---
 
